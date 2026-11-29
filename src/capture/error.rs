@@ -4,6 +4,12 @@ use std::{io, path::PathBuf, process::ExitStatus};
 pub enum Error {
     #[error("{0} exists; gpucapture needs a new path")]
     OutputExists(PathBuf),
+    #[error("could not resolve {path} to an absolute path")]
+    ResolveOutput {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("could not launch {program}")]
     Launch {
         program: String,

@@ -1,5 +1,5 @@
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command},
     thread,
     time::{Duration, Instant},
@@ -30,8 +30,13 @@ pub struct CaptureArgs {
 
 impl CaptureArgs {
     pub fn run(&self) -> Result<(), Error> {
-        if self.out.exists() {
-            return Err(Error::OutputExists(self.out.clone()));
+        // gpucapture refuses a relative output path ("failed to create valid output directory").
+        let out = std::path::absolute(&self.out).map_err(|source| Error::ResolveOutput {
+            path: self.out.clone(),
+            source,
+        })?;
+        if out.exists() {
+            return Err(Error::OutputExists(out));
         }
         let mut child = Command::new(&self.command[0])
             .args(&self.command[1..])
@@ -42,7 +47,7 @@ impl CaptureArgs {
                 program: self.command[0].clone(),
                 source,
             })?;
-        let captured = self.capture(&mut child);
+        let captured = self.capture(&mut child, &out);
         if captured.is_err() {
             child.kill().ok();
         }
@@ -50,17 +55,18 @@ impl CaptureArgs {
         captured?;
         if !status.success() {
             return Err(Error::TargetFailed {
-                path: self.out.clone(),
+                path: out,
                 status,
             });
         }
-        eprintln!("wrote {}", self.out.display());
+        eprintln!("wrote {}", out.display());
         Ok(())
     }
 
     fn capture(
         &self,
         child: &mut Child,
+        out: &Path,
     ) -> Result<(), Error> {
         let deadline = Instant::now() + Duration::from_secs(self.timeout);
         let launched = child.id().to_string();
@@ -88,7 +94,7 @@ impl CaptureArgs {
         eprintln!("capturing process {pid} until it exits");
         let status = Command::new("gpucapture")
             .args(["start", "--pid", &pid, "--until-exit", "--output"])
-            .arg(&self.out)
+            .arg(out)
             .status()
             .map_err(Error::Gpucapture)?;
         if !status.success() {
