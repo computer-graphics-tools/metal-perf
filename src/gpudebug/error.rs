@@ -28,8 +28,6 @@ pub enum Error {
     },
     #[error("gpudebug cannot write to {0}: its command parser splits paths at spaces")]
     PathWithSpace(PathBuf),
-    #[error("pass a trace or --session")]
-    NoTarget,
     #[error("invalid JSON from gpudebug")]
     Json(#[from] serde_json::Error),
     #[error("could not write {path}")]

@@ -69,7 +69,7 @@ impl Session {
         &self,
         deadline: Instant,
     ) -> Result<(), Error> {
-        let output = self.run(&[], "profile run --gpu-state high --exec serial")?;
+        let output = self.execute(&[], "profile run --gpu-state high --exec serial", false)?;
         if !output.contains("Profile data collected") {
             return Err(Error::ProfileFailed(output));
         }
@@ -121,20 +121,12 @@ impl Session {
         if staging.to_string_lossy().contains(char::is_whitespace) {
             return Err(Error::PathWithSpace(staging));
         }
-        self.run(path, &format!("fetch {name} --out {}", staging.display()))?;
+        self.execute(path, &format!("fetch {name} --out {}", staging.display()), false)?;
         let moved = fs::copy(&staging, destination).and_then(|_| fs::remove_file(&staging));
         moved.map_err(|source| Error::Write {
             path: destination.to_owned(),
             source,
         })
-    }
-
-    pub fn run(
-        &self,
-        path: &[&str],
-        command: &str,
-    ) -> Result<String, Error> {
-        self.execute(path, command, false)
     }
 
     pub fn terminate(&self) -> Result<(), Error> {

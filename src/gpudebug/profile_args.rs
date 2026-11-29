@@ -41,8 +41,7 @@ impl ProfileArgs {
     pub fn run(&self) -> Result<(), Error> {
         let (session, owned) = match (&self.session, &self.trace) {
             (Some(id), _) => (Session::attach(id.clone()), false),
-            (None, Some(trace)) => (Session::open(trace)?, true),
-            (None, None) => return Err(Error::NoTarget),
+            (None, trace) => (Session::open(trace.as_deref().expect("clap requires a trace without --session"))?, true),
         };
         eprintln!("session {}", session.id());
         let result = self.collect(&session);
