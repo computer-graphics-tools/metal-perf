@@ -8,6 +8,7 @@ use crate::{
     capture::CaptureArgs,
     dwarf::{InlinesArgs, LinesArgs},
     gpudebug::ProfileArgs,
+    intrinsics::IntrinsicsArgs,
     probe::{AccessPatternArgs, BandwidthArgs, IdleGapArgs},
     profile::{CountersArgs, ShadersArgs},
     xctrace::XctraceArgs,
@@ -49,6 +50,12 @@ pub enum Command {
     Inlines(InlinesArgs),
     /// AIR call trees and intrinsic counts of a metallib, AIR archive or LLVM IR file
     Air(AirArgs),
+    /// List the private `llvm.agx*` intrinsics of the Metal toolchain and recover their signatures
+    ///
+    /// Names come from the intrinsic table inside `metal-as`. With `--signatures`, each return type
+    /// and parameter is found by trying candidate types against the LLVM verifier in `metal-as`; a
+    /// slot that accepts several types prints as `any`.
+    Intrinsics(IntrinsicsArgs),
     /// Interleaved A/B benchmark runs with cooldowns, warm-up discard and paired ratios
     #[command(subcommand)]
     Ab(AbCommand),
@@ -70,6 +77,7 @@ impl Command {
             Self::Lines(arguments) => arguments.run()?,
             Self::Inlines(arguments) => arguments.run()?,
             Self::Air(arguments) => arguments.run()?,
+            Self::Intrinsics(arguments) => arguments.run()?,
             Self::Ab(command) => command.run()?,
             Self::Xctrace(arguments) => arguments.run()?,
         }

@@ -9,14 +9,18 @@ use clap::Args;
 use object::read::archive::ArchiveFile;
 use regex::Regex;
 
-use super::{Error, ir_module::IrModule};
+use super::{
+    Error,
+    ir_module::{IrModule, is_counted},
+};
 use crate::text::truncate;
 
 const NAME_WIDTH: usize = 160;
 
 #[derive(Debug, Args)]
 pub struct AirArgs {
-    /// A .metallib, .air, AIR archive (.rtlib, .a) or LLVM IR text (.ll)
+    /// A .metallib, .air, AIR archive (.rtlib, .a), LLVM IR text (.ll), or a toolchain runtime library
+    /// of packed bitcode modules (`metal/<version>/lib/applegpu-nt/*.metallib`)
     input: PathBuf,
     /// Regex over defined function names whose call trees to print [default: a module summary]
     #[arg(long)]
@@ -58,7 +62,7 @@ impl AirArgs {
             println!("{} ({} instructions)", function.name, function.instructions);
             let mut totals = HashMap::new();
             module.print_calls(&function.name, 1, self.depth, &mut Vec::new(), &mut totals);
-            println!("  air.* call sites within depth {}, weighted by call multiplicity:", self.depth);
+            println!("  air.* and llvm.agx* call sites within depth {}, weighted by call multiplicity:", self.depth);
             print_counts(totals, self.top, 4);
             println!();
         }
@@ -78,11 +82,11 @@ impl AirArgs {
         }
         let mut totals: HashMap<String, usize> = HashMap::new();
         for function in module.functions() {
-            for (callee, count) in function.calls.iter().filter(|(callee, _)| callee.starts_with("air.")) {
+            for (callee, count) in function.calls.iter().filter(|(callee, _)| is_counted(callee)) {
                 *totals.entry(callee.clone()).or_default() += count;
             }
         }
-        println!("air.* call sites in the module:");
+        println!("air.* and llvm.agx* call sites in the module:");
         print_counts(totals, self.top, 2);
     }
 
@@ -95,7 +99,13 @@ impl AirArgs {
             return fs::read_to_string(&self.input).map_err(read);
         }
         let data = fs::read(&self.input).map_err(read)?;
-        if !data.starts_with(b"!<arch>\n") {
+        let archive = data.starts_with(b"!<arch>\n");
+        let modules = if data.starts_with(b"MTLB") {
+            Vec::new()
+        } else {
+            bitcode_modules(&data)
+        };
+        if !archive && modules.len() < 2 {
             return objdump(&self.input);
         }
         let staging = env::temp_dir().join(format!("metal-perf-air-{}", process::id()));
@@ -103,7 +113,22 @@ impl AirArgs {
             path: staging.clone(),
             source,
         })?;
-        let text = self.disassemble_members(&data, &staging);
+        let text = if archive {
+            self.disassemble_members(&data, &staging)
+        } else {
+            let mut text = String::new();
+            let mut loaded = HashSet::new();
+            modules.iter().enumerate().try_for_each(|(index, module)| {
+                load_member(
+                    &mut text,
+                    &mut loaded,
+                    format!("packed module {index}").as_bytes(),
+                    module,
+                    staging.as_path(),
+                )
+            })?;
+            Ok(text)
+        };
         let removed = fs::remove_dir_all(&staging).map_err(|source| Error::Write {
             path: staging,
             source,
@@ -127,7 +152,7 @@ impl AirArgs {
             let member = member?;
             let bytes = member.data(data)?;
             if needle.as_ref().is_none_or(|needle| needle.is_match(member.name()) || needle.is_match(bytes)) {
-                load_member(&mut text, &mut loaded, member.name(), bytes, staging)?;
+                load_member(&mut text, &mut loaded, &[b"archive member ", member.name()].concat(), bytes, staging)?;
             }
         }
         if text.is_empty() {
@@ -155,8 +180,9 @@ impl AirArgs {
                     continue;
                 };
                 let member = archive.member(offset)?;
-                if !loaded.contains(member.name()) {
-                    load_member(&mut text, &mut loaded, member.name(), member.data(data)?, staging)?;
+                let name = [b"archive member ", member.name()].concat();
+                if !loaded.contains(&name) {
+                    load_member(&mut text, &mut loaded, &name, member.data(data)?, staging)?;
                     progressed = true;
                 }
             }
@@ -175,16 +201,41 @@ fn load_member(
     staging: &Path,
 ) -> Result<(), Error> {
     let display = String::from_utf8_lossy(name).into_owned();
-    eprintln!("disassembling archive member {display}");
+    eprintln!("disassembling {display}");
     let path = staging.join(format!("{}.air", loaded.len()));
     fs::write(&path, bytes).map_err(|source| Error::Write {
         path: path.clone(),
         source,
     })?;
-    text.push_str(&format!("; archive member {display}\n"));
+    text.push_str(&format!("; {display}\n"));
     text.push_str(&objdump(&path)?);
     loaded.insert(name.to_vec());
     Ok(())
+}
+
+/// The bitcode wrappers (magic `0x0B17C0DE`, then header size and module size) stored back to back
+/// in toolchain runtime libraries, which `metal-objdump` does not read as one file.
+fn bitcode_modules(data: &[u8]) -> Vec<&[u8]> {
+    const MAGIC: [u8; 4] = [0xDE, 0xC0, 0x17, 0x0B];
+    let mut modules = Vec::new();
+    let mut start = 0;
+    while let Some(found) = data[start..].windows(MAGIC.len()).position(|window| window == MAGIC) {
+        let offset = start + found;
+        let field = |at: usize| {
+            data.get(offset + at..offset + at + 4)
+                .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+        };
+        let (Some(header), Some(size)) = (field(8), field(12)) else {
+            break;
+        };
+        let end = offset + header as usize + size as usize;
+        let Some(module) = data.get(offset..end) else {
+            break;
+        };
+        modules.push(module);
+        start = end;
+    }
+    modules
 }
 
 fn objdump(path: &Path) -> Result<String, Error> {
@@ -207,5 +258,28 @@ fn print_counts(
     totals.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
     for (name, count) in totals.iter().take(top) {
         println!("{:indent$}{count:7} {name}", "");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bitcode_modules;
+
+    fn wrapper(payload: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0xDE, 0xC0, 0x17, 0x0B, 0, 0, 0, 0, 20, 0, 0, 0];
+        bytes.extend((payload.len() as u32).to_le_bytes());
+        bytes.extend([0; 4]);
+        bytes.extend(payload);
+        bytes
+    }
+
+    #[test]
+    fn splits_packed_wrappers() {
+        let data = [b"table".to_vec(), wrapper(b"BC\xc0\xde one"), b"pad".to_vec(), wrapper(b"two")].concat();
+        let modules = bitcode_modules(&data);
+        assert_eq!(modules.len(), 2);
+        assert!(modules[0].ends_with(b"one"));
+        assert!(modules[1].ends_with(b"two"));
+        assert!(bitcode_modules(&data[..data.len() - 1]).len() == 1);
     }
 }

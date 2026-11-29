@@ -38,6 +38,7 @@ output: read it before retrying.
 | Which source lines produce the most code? | `metal-perf extract ...` then `metal-perf lines X.bin` |
 | Which inlined functions produce the most code? | `metal-perf inlines X.bin` |
 | Which `air.*` intrinsics does a kernel or an MPP op lower to? | `metal-perf air <metallib or rtlib> --function regex --depth N` |
+| Which private `llvm.agx*` intrinsics exist, with which signatures? | `metal-perf intrinsics --pattern regex --signatures` |
 | Is the CPU leaving the GPU idle between command buffers? | `xctrace record` (System Trace), then `metal-perf xctrace` |
 | Is change B faster than A? | `metal-perf ab run --variant a=... --variant b=... --metric regex --out dir` |
 
@@ -129,6 +130,8 @@ Read only what the task needs:
   regex, noise sources, and how to report a result.
 - `references/instruction-level.md`: the Metal shader cache, building with line tables, reading
   `lines`, `inlines` and `air` output, MPP tensor-op lowering, and AIR pitfalls.
+- `references/private-intrinsics.md`: finding, typing and validating `llvm.agx*` intrinsics (MXU tile
+  multiplies, cache-policy loads, masked memory), and reading their lowering in IDA through REA.
 - `references/apple-gpu-notes.md`: which book chapter answers which hardware question (limits,
   SIMD participation, matrix forms, compilation, counters, acceptance).
 - `../../book/src/` (the repository's book): a factual reference for M5 hardware, execution, memory,

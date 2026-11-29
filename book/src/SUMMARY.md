@@ -13,6 +13,7 @@
 - [Matrix operations](matmul.md)
 - [Compilation and specialization](compiler.md)
 - [Native instruction reference](instruction-set.md)
+- [Private AGX intrinsics](private-intrinsics.md)
 - [Async copy and staging](async-copy.md)
 
 # Driver and firmware

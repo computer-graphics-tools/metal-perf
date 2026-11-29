@@ -63,7 +63,12 @@ flowchart LR
      --member cooperative_dv_i8_dv_i4_i32_v2 --function 'cooperative_dv_i8_dv_i4_i32_v2$' --depth 3
    ```
 
-   Callees defined in other archive members are pulled in through the archive symbol table.
+   Callees defined in other archive members are pulled in through the archive symbol table. The
+   counts include private `llvm.agx*` calls, and the toolchain runtime libraries in
+   `usr/metal/<version>/lib/applegpu-nt/` (packed bitcode modules) are read directly.
+   `metal-perf intrinsics --pattern '^llvm\.agx3\.' --signatures` lists those private intrinsics
+   and recovers their signatures from the LLVM verifier in `metal-as`; see the book chapter
+   "Private AGX intrinsics".
 8. **Decide with interleaved runs.**
    `metal-perf ab run --variant base='./old --bench' --variant new='./new --bench' --metric 'gpu_ms=(\S+)' --out ab`
    alternates the order every round (ABBA), idles before every run so clocks and temperature

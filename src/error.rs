@@ -13,6 +13,8 @@ pub enum Error {
     #[error(transparent)]
     Gpudebug(#[from] crate::gpudebug::Error),
     #[error(transparent)]
+    Intrinsics(#[from] crate::intrinsics::Error),
+    #[error(transparent)]
     Probe(#[from] crate::probe::Error),
     #[error(transparent)]
     Profile(#[from] crate::profile::Error),

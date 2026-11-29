@@ -107,7 +107,7 @@ impl IrModule {
         let prefix = " ".repeat(2 + 7 * stack.len());
         stack.push(name.to_owned());
         for (callee, count) in &function.calls {
-            if callee.starts_with("air.") {
+            if is_counted(callee) {
                 *intrinsics.entry(callee.clone()).or_default() += count * weight;
             }
             match self.get(callee) {
@@ -121,6 +121,11 @@ impl IrModule {
         }
         stack.pop();
     }
+}
+
+/// Metal intrinsics and the private `llvm.agx*` ones that runtime libraries call directly.
+pub fn is_counted(name: &str) -> bool {
+    name.starts_with("air.") || name.starts_with("llvm.agx")
 }
 
 fn is_intrinsic(name: &str) -> bool {
@@ -148,6 +153,7 @@ define void @kernel(i8 addrspace(1)* %0) local_unnamed_addr #0 {
   call fastcc void @"helper.1"(<8 x i8> zeroinitializer)
   call fastcc void @"helper.1"(<8 x i8> zeroinitializer)
   call void @air.wg.barrier(i32 2, i32 1)
+  %4 = call <4 x i32> @llvm.agx3.load.with.cachectl.global.v4i32.p1v4i32(<4 x i32> addrspace(1)* null, i16 3)
   ret void
 }
 "#;
@@ -157,12 +163,20 @@ define void @kernel(i8 addrspace(1)* %0) local_unnamed_addr #0 {
         let module = IrModule::parse(IR);
         assert_eq!(module.functions().len(), 2);
         let kernel = module.get("kernel").expect("kernel is defined");
-        assert_eq!(kernel.instructions, 5);
-        assert_eq!(kernel.calls, [("helper.1".to_owned(), 2), ("air.wg.barrier".to_owned(), 1)]);
+        assert_eq!(kernel.instructions, 6);
+        assert_eq!(
+            kernel.calls,
+            [
+                ("helper.1".to_owned(), 2),
+                ("air.wg.barrier".to_owned(), 1),
+                ("llvm.agx3.load.with.cachectl.global.v4i32.p1v4i32".to_owned(), 1)
+            ]
+        );
         let mut totals = HashMap::new();
         module.print_calls("kernel", 1, 1, &mut Vec::new(), &mut totals);
         assert_eq!(totals["air.simdgroup_matrix_16x16x16_widening_multiply_accumulate.s.s.v8i32.v8i8.v8i8.v8i32"], 4);
         assert_eq!(totals["air.wg.barrier"], 1);
+        assert_eq!(totals["llvm.agx3.load.with.cachectl.global.v4i32.p1v4i32"], 1);
         assert!(module.unresolved(&["kernel"], 1).is_empty());
         let caller = IrModule::parse("define void @root() {\n  call void @external()\n  call void @llvm.foo()\n}\n");
         assert_eq!(caller.unresolved(&["root"], 1).into_iter().collect::<Vec<_>>(), ["external"]);
