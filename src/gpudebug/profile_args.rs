@@ -17,11 +17,11 @@ pub struct ProfileArgs {
     /// Output directory
     #[arg(long)]
     out: PathBuf,
-    /// Use an open gpudebug session instead of creating one; it is left open
+    /// Use an open gpudebug session whose profile is loaded (`profile load`) instead of creating one; it is left open
     #[arg(long)]
     session: Option<String>,
-    /// Skip `profile run` because the session is profiled already
-    #[arg(long)]
+    /// Skip `profile run` because the trace already holds an embedded profile
+    #[arg(long, conflicts_with = "session")]
     skip_profile: bool,
     /// Fetch compiler statistics for this many of the costliest shaders
     #[arg(long, default_value_t = 12)]
@@ -39,12 +39,31 @@ pub struct ProfileArgs {
 
 impl ProfileArgs {
     pub fn run(&self) -> Result<(), Error> {
+        let deadline = Instant::now() + Duration::from_secs(self.timeout);
         let (session, owned) = match (&self.session, &self.trace) {
             (Some(id), _) => (Session::attach(id.clone()), false),
-            (None, trace) => (Session::open(trace.as_deref().expect("clap requires a trace without --session"))?, true),
+            (None, trace) => {
+                let trace = trace.as_deref().expect("clap requires a trace without --session");
+                // Counters are embedded by one session and read by another: the session that ran the profile
+                // shows only the memory groups, so occupancy, limiters and the Neural Accelerator need a reload.
+                if !self.skip_profile {
+                    let profiler = Session::open(trace)?;
+                    eprintln!("session {}: profiling (serial execution, high GPU performance state)", profiler.id());
+                    let profiled = profiler.wait_until_ready(deadline).and_then(|()| profiler.profile_into_trace());
+                    profiler.terminate()?;
+                    profiled?;
+                }
+                let session = Session::open(trace)?;
+                let loaded = session.wait_until_ready(deadline).and_then(|()| session.load_profile(deadline));
+                if let Err(error) = loaded {
+                    session.terminate()?;
+                    return Err(error);
+                }
+                (session, true)
+            },
         };
         eprintln!("session {}", session.id());
-        let result = self.collect(&session);
+        let result = self.collect(&session, deadline);
         if owned && !self.keep_open {
             return result.and(session.terminate());
         }
@@ -55,13 +74,9 @@ impl ProfileArgs {
     fn collect(
         &self,
         session: &Session,
+        deadline: Instant,
     ) -> Result<(), Error> {
-        let deadline = Instant::now() + Duration::from_secs(self.timeout);
         session.wait_until_ready(deadline)?;
-        if !self.skip_profile {
-            eprintln!("profiling (serial execution, high GPU performance state)");
-            session.profile(deadline)?;
-        }
         let counters_directory = self.out.join("counters");
         fs::create_dir_all(&counters_directory).map_err(|source| Error::Write {
             path: counters_directory.clone(),

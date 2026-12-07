@@ -65,12 +65,23 @@ impl Session {
         }
     }
 
-    pub fn profile(
+    /// Profiles the replay and embeds the result in the trace. The session that ran the profile exposes only the
+    /// memory counter groups; `load` in a new session exposes all of them.
+    pub fn profile_into_trace(&self) -> Result<(), Error> {
+        let output = self.execute(&[], "profile run --embed --gpu-state high --exec serial", false)?;
+        if !output.contains("Profile data collected") {
+            return Err(Error::ProfileFailed(output));
+        }
+        Ok(())
+    }
+
+    /// Loads the profile embedded in the trace and waits for the performance tree.
+    pub fn load_profile(
         &self,
         deadline: Instant,
     ) -> Result<(), Error> {
-        let output = self.execute(&[], "profile run --gpu-state high --exec serial", false)?;
-        if !output.contains("Profile data collected") {
+        let output = self.execute(&[], "profile load", false)?;
+        if !output.contains("Profile data loaded") {
             return Err(Error::ProfileFailed(output));
         }
         loop {

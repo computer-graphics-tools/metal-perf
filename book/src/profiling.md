@@ -51,7 +51,7 @@ metal-perf shaders <profile directory>
 metal-perf counters <profile directory> --encoder <index> --group 'kernel=<pattern>'
 ```
 
-The wrapper opens one debugger session, profiles serially at high GPU state, fetches data, and closes the session unless asked to keep it open.
+The wrapper profiles serially at high GPU state in one debugger session with `profile run --embed`, closes it, and reads the result from a second session with `profile load`: the session that ran the profile exposes only the memory counter groups, while a session that loads the embedded profile exposes all of them (occupancy, limiters, Neural Accelerator). It closes the second session unless asked to keep it open.
 
 For a manual session, start with `list`, reuse the returned session ID with `-s`, and follow advertised `go`, `info` and `fetch` actions. Use non-interactive `-c` commands, JSON where available, and an explicit output directory.
 

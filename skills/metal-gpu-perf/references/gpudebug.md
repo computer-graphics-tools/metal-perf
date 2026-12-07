@@ -1,16 +1,26 @@
 # gpudebug and the profile directory
 
-Verified with Xcode 27 on macOS 27 (M5 Max), October 2026.
+Verified with Xcode 27 on macOS 27 (M5 Max), October 2026; the two-session profile flow with Xcode 27.2 on
+macOS 27.2.1 (26B131), December 2026.
 
 ## What `metal-perf profile` does
 
-1. It opens a session with `gpudebug -q --timeout 0 -t X.gputrace -c list`, or attaches to
-   `--session N`. It waits until `gpudebug -l` lists the session as `ready`.
-2. It runs `profile run --gpu-state high --exec serial`. Serial execution isolates every dispatch,
-   and the high performance state pins clocks. This takes seconds for a 100 MB trace and minutes
-   for a 20 GB one.
-3. The performance tree fills in asynchronously after `profile run` returns. It polls until
+1. It opens a session with `gpudebug -q --timeout 0 -t X.gputrace -c list` and waits until
+   `gpudebug -l` lists it as `ready`.
+2. It runs `profile run --embed --gpu-state high --exec serial` and closes that session. Serial
+   execution isolates every dispatch, and the high performance state pins clocks. This takes
+   seconds for a 100 MB trace and minutes for a 20 GB one. `--embed` writes the counter passes
+   into the trace (`*.gpuprofiler_raw`), so the trace is modified in place.
+3. It opens a second session on the trace and runs `profile load`. **The session that ran the
+   profile shows only the memory counter groups** (bandwidth, MMU, last-level cache, L2, texture:
+   10 groups); only a session that loads the embedded profile shows all of them (about 33: also
+   occupancy and its influences, instruction throughput, ALU, F16/F32/integer, Neural Accelerator,
+   L1, shader launch). `profile load` in the session that ran the profile answers "already
+   loaded" and does not help. The performance tree fills in asynchronously; it polls until
    `performance/commands` lists `disp0`.
+
+   `--skip-profile` skips step 2 for a trace that already holds an embedded profile.
+   `--session N` skips both steps and reads a session whose profile is already loaded.
 4. It writes the profile directory:
 
    | File | Content | Time base |
@@ -80,6 +90,8 @@ instruction count there looks scaled, so compare it only relatively.
   count 1 but two intervals separated by 320 ns; both remain after merging. The split cause is unknown.
 - **Short kernels get few counter samples.** At about 20 µs between samples, a 5 µs kernel may get
   none (the column shows NaN). Treat columns with few samples as unreliable.
+- **A profiling session hides most counters.** See step 3 above. Symptom: `performance/timeline/counters`
+  lists 10 groups and `performance/timeline/shaders` is empty (`'shaders' has no info`).
 - **Large traces work.** 15–27 GB traces replay on a 128 GB machine. `profile run` then takes
   80–210 s.
 - **Heatmaps:** `performance/commands/dispN` offers a fetchable `heatmap/compute` PNG.

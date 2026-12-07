@@ -42,8 +42,9 @@ flowchart LR
    `metal-perf capture --out run.gputrace -- ./my-benchmark --iterations 2` launches the command
    with Metal capture enabled and records every command buffer until it exits.
 3. **Replay and profile it.** `metal-perf profile run.gputrace --out prof` replays the trace with
-   `gpudebug`, runs the profiler (serial execution, high GPU performance state) and fetches shader
-   timelines, every counter group, and compiler statistics for the costliest shaders.
+   `gpudebug`, runs the profiler (serial execution, high GPU performance state), embeds the result in
+   the trace, reloads it in a fresh session (only a loaded profile exposes every counter group) and
+   fetches shader timelines, every counter group, and compiler statistics for the costliest shaders.
 4. **Find where the time goes.** `metal-perf shaders prof` prints GPU time per shader for each
    encoder, with temp registers and spilled bytes from the compiler statistics.
 5. **Find why.** `metal-perf counters prof --encoder 1 --group gemm=Gemm --group attention=Attention`
