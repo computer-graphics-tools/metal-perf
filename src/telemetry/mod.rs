@@ -221,6 +221,16 @@ fn unready_reason(
         {
             parts.push(format!("gpu_freq={freq:.0}MHz"));
         }
+        if let Some(power_w) = telemetry.gpu_power_w
+            && power_w > 1.25
+        {
+            parts.push(format!("gpu_power={power_w:.2}W"));
+        }
+        if let Some(bw) = telemetry.dram_total_gbs
+            && bw > 18.0
+        {
+            parts.push(format!("dram_bw={bw:.1}GB/s"));
+        }
     }
     if telemetry.cltm_throttled {
         parts.push("cltm_throttled=true".to_owned());

@@ -165,6 +165,9 @@ impl TelemetryDelta {
 }
 
 pub fn is_gpu_idle(telemetry: &TelemetryDelta) -> bool {
+    if telemetry.dram_total_gbs.is_some_and(|bw| bw > 18.0) {
+        return false;
+    }
     let classic_idle = telemetry.ioaccel.device_utilization_pct.is_some_and(|u| u <= 25)
         && telemetry.gpu_active_pct.is_none_or(|a| a <= 25.0);
     if classic_idle {
@@ -182,7 +185,7 @@ pub fn is_gpu_idle(telemetry: &TelemetryDelta) -> bool {
     } else {
         return false;
     };
-    power_w <= 2.5 && freq_mhz <= 500.0 && scaled_active <= 20.0
+    power_w <= 1.25 && freq_mhz <= 500.0 && scaled_active <= 14.0
 }
 
 pub fn is_ready(
@@ -1164,6 +1167,17 @@ mod tests {
         assert!(is_gpu_idle(&promotion_idle));
         assert!(is_ready(&promotion_idle, Some(72.0)));
         assert!(!is_ready(&promotion_idle, Some(62.0)));
+
+        let heavy_compositing_or_video = TelemetryDelta {
+            gpu_active_pct: Some(75.0),
+            gpu_freq_mhz: Some(338.0),
+            gpu_power_w: Some(1.8),
+            dram_total_gbs: Some(30.0),
+            p_states: p_states.clone(),
+            ..promotion_idle.clone()
+        };
+        assert!(!is_gpu_idle(&heavy_compositing_or_video));
+        assert!(!is_ready(&heavy_compositing_or_video, Some(72.0)));
 
         let compute_load = TelemetryDelta {
             ioaccel: IoAcceleratorStats {
