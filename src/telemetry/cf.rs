@@ -18,7 +18,6 @@ pub type CfDataRef = *const c_void;
 const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
 const K_CF_NUMBER_SINT64_TYPE: isize = 4;
 const K_CF_NUMBER_FLOAT64_TYPE: isize = 6;
-const K_CF_PROPERTY_LIST_IMMUTABLE: usize = 0;
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
@@ -71,23 +70,9 @@ unsafe extern "C" {
         the_type: isize,
         value_ptr: *mut c_void,
     ) -> u8;
-    fn CFDataCreateWithBytesNoCopy(
-        alloc: *const c_void,
-        bytes: *const u8,
-        length: isize,
-        bytes_deallocator: *const c_void,
-    ) -> CfDataRef;
     fn CFDataGetBytePtr(the_data: CfDataRef) -> *const u8;
     fn CFDataGetLength(the_data: CfDataRef) -> isize;
-    fn CFPropertyListCreateWithData(
-        alloc: *const c_void,
-        data: CfDataRef,
-        options: usize,
-        format: *mut usize,
-        error: *mut CfTypeRef,
-    ) -> CfTypeRef;
     fn CFCopyDescription(cf: CfTypeRef) -> CfStringRef;
-    static kCFAllocatorNull: *const c_void;
 }
 
 pub struct CfOwned<T> {
@@ -277,32 +262,4 @@ pub fn cf_data_bytes(ptr: CfDataRef) -> Option<Vec<u8>> {
         }
         Some(slice::from_raw_parts(bytes, len as usize).to_vec())
     }
-}
-
-pub fn cf_read_plist_bytes(bytes: &[u8]) -> Result<CfOwned<u8>, Error> {
-    let len = isize::try_from(bytes.len()).map_err(|_| Error::CoreFoundation("plist exceeds isize"))?;
-    // SAFETY: `kCFAllocatorNull` leaves ownership of `bytes` on the Rust caller during synchronous parsing.
-    let data = unsafe { CFDataCreateWithBytesNoCopy(std::ptr::null(), bytes.as_ptr(), len, kCFAllocatorNull) };
-    let data_owned = CfOwned::<u8>::from_raw(data).ok_or(Error::CoreFoundation("CFDataCreateWithBytesNoCopy null"))?;
-    let mut err: CfTypeRef = std::ptr::null();
-    let mut fmt: usize = 0;
-    // SAFETY: Parses XML or binary plist synchronously without modifying input bytes.
-    let plist = unsafe {
-        CFPropertyListCreateWithData(
-            std::ptr::null(),
-            data_owned.as_ptr(),
-            K_CF_PROPERTY_LIST_IMMUTABLE,
-            &raw mut fmt,
-            &raw mut err,
-        )
-    };
-    let err_owned = CfOwned::<u8>::from_raw(err);
-    CfOwned::from_raw(plist).ok_or_else(|| {
-        Error::RawCounter(
-            err_owned
-                .as_ref()
-                .map(|e| cf_describe(e.as_ptr()))
-                .unwrap_or_else(|| "failed to parse property list".to_owned()),
-        )
-    })
 }

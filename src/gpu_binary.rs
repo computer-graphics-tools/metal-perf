@@ -1,12 +1,79 @@
-use std::{collections::HashMap, path::PathBuf, rc::Rc};
+use std::{collections::HashMap, path::PathBuf};
 
 use gimli::{
     AttributeValue, DW_AT_abstract_origin, DW_AT_linkage_name, DW_AT_name, DW_AT_specification,
-    DW_TAG_inlined_subroutine, DW_TAG_subprogram, DebuggingInformationEntry, EntriesTreeNode, RunTimeEndian, Unit,
+    DW_TAG_inlined_subroutine, DW_TAG_subprogram, DebuggingInformationEntry, EndianSlice, EntriesTreeNode,
+    RunTimeEndian, Unit,
 };
 use object::{Object, ObjectSection};
 
-use super::{Error, Reader, inline_bytes::InlineBytes, line_span::LineSpan, range_set::RangeSet};
+use crate::dwarf::Error;
+
+pub type Reader<'data> = EndianSlice<'data, RunTimeEndian>;
+
+pub struct LineSpan {
+    pub address: u64,
+    pub size: u64,
+    pub file: String,
+    pub line: u64,
+}
+
+#[derive(Default)]
+pub struct InlineBytes {
+    pub kernels: Vec<(String, u64)>,
+    pub exclusive: HashMap<String, u64>,
+}
+
+#[derive(Clone)]
+pub struct RangeSet {
+    ranges: Vec<(u64, u64)>,
+}
+
+impl RangeSet {
+    pub fn new(mut ranges: Vec<(u64, u64)>) -> Self {
+        ranges.retain(|(begin, end)| begin < end);
+        ranges.sort_unstable();
+        let mut merged: Vec<(u64, u64)> = Vec::with_capacity(ranges.len());
+        for (begin, end) in ranges {
+            match merged.last_mut() {
+                Some(last) if begin <= last.1 => last.1 = last.1.max(end),
+                _ => merged.push((begin, end)),
+            }
+        }
+        Self {
+            ranges: merged,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ranges.is_empty()
+    }
+
+    pub fn len(&self) -> u64 {
+        self.ranges.iter().map(|(begin, end)| end - begin).sum()
+    }
+
+    pub fn intersection_len(
+        &self,
+        other: &Self,
+    ) -> u64 {
+        let (mut left, mut right, mut total) = (0, 0, 0);
+        while left < self.ranges.len() && right < other.ranges.len() {
+            let (a, b) = (self.ranges[left], other.ranges[right]);
+            total += b.1.min(a.1).saturating_sub(a.0.max(b.0));
+            if a.1 < b.1 {
+                left += 1;
+            } else {
+                right += 1;
+            }
+        }
+        total
+    }
+
+    pub fn into_ranges(self) -> Vec<(u64, u64)> {
+        self.ranges
+    }
+}
 
 pub struct GpuBinary<'data> {
     dwarf: gimli::Dwarf<Reader<'data>>,
@@ -28,7 +95,7 @@ impl<'data> GpuBinary<'data> {
                 Some(section) => section.data()?,
                 None => &[],
             };
-            Ok(gimli::EndianSlice::new(bytes, endian))
+            Ok(EndianSlice::new(bytes, endian))
         })?;
         Ok(Self {
             dwarf,
@@ -43,8 +110,8 @@ impl<'data> GpuBinary<'data> {
             let Some(program) = unit.line_program.clone() else {
                 continue;
             };
-            let mut files: HashMap<u64, Rc<str>> = HashMap::new();
-            let mut open: Option<(u64, Rc<str>, u64)> = None;
+            let mut files: HashMap<u64, String> = HashMap::new();
+            let mut open: Option<(u64, String, u64)> = None;
             let mut rows = program.rows();
             while let Some((header, row)) = rows.next_row()? {
                 if let Some((address, file, line)) = open.take()
@@ -70,7 +137,7 @@ impl<'data> GpuBinary<'data> {
                             }
                             path.push(&*self.dwarf.attr_string(&unit, entry.path_name())?.to_string_lossy());
                         }
-                        let file: Rc<str> = path.to_string_lossy().into();
+                        let file = path.to_string_lossy().into_owned();
                         files.insert(row.file_index(), file.clone());
                         file
                     },
@@ -146,5 +213,20 @@ impl<'data> GpuBinary<'data> {
             }
         }
         Ok(entry.tag().static_string().unwrap_or("?").to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::gpu_binary::RangeSet;
+
+    #[test]
+    fn merges_and_intersects() {
+        let parent = RangeSet::new(vec![(0, 100), (90, 120), (200, 210), (5, 5)]);
+        assert_eq!(parent.clone().into_ranges(), [(0, 120), (200, 210)]);
+        assert_eq!(parent.len(), 130);
+        let children = RangeSet::new(vec![(10, 20), (110, 205), (300, 400)]);
+        assert_eq!(parent.intersection_len(&children), 10 + 10 + 5);
+        assert!(RangeSet::new(vec![(3, 1)]).is_empty());
     }
 }

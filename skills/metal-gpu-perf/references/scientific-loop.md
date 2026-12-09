@@ -1,51 +1,62 @@
 # Causal scientific performance loop
 
-Autonomous kernel and runtime optimization fails in three predictable ways: optimizing bandwidth-saturated kernels that sit at the hardware ceiling, acting on aliased or double-counted profiler artifacts, and accumulating speculative LOC bloat that cannot generalize across shapes or backends.
+Autonomous kernel and runtime optimization fails in three predictable ways: optimizing bandwidth-saturated kernels that sit at the hardware ceiling, acting on aliased or uncalibrated profiler artifacts, and accumulating speculative LOC bloat that cannot generalize.
 
-## The LOC-regularized objective
+## The three-tier gate & LOC-regularized objective
 
 Minimize regularized step/round latency across held-out workloads subject to exact correctness:
 
 $$J(\text{code}) = \text{ms}(\text{code}) + \lambda \cdot \max(0, \Delta\text{LOC}), \quad \lambda = 0.005\ \text{ms/LOC}$$
 
-- **Parity & deletions**: when $|\Delta\text{ms}| \approx 0$ and $\Delta\text{LOC} < 0$, keep deletions and consolidations; less owned code is a direct win.
-- **No unverified wins**: every kept change must beat its baseline in an interleaved `ABBA` uninstrumented run under matching thermal and idle state (`metal-perf telemetry status --json` verifies `ready_for_bench: true`, `thermal_state == Nominal`, `ioaccel_util <= 25%`, `gpu_active_pct <= 25%`).
+Every candidate change passes three increasingly expensive tiers:
+
+1. **Tier 1 (`<100 ms`, zero GPU execution)**:
+   ```sh
+   metal-perf shader <file.metal|.metallib> --function <fn> --threads-per-tg <N> --grid-tgs <G> --json
+   ```
+   - Measures stripped Metal `code_loc` and `code_tokens`, static temp/uniform/spill/NAX metadata (`MTLPipelineOption 0x40003` or offline `xcrun metal-tt -arch <arch>` FlatBuffer `__GPU_METADATA`), and M5 AGX3 occupancy tiers (`96` max SG/core, `104` 8-GPR pair-blocks, `126` GPR spill cliff).
+   - Reject before running a benchmark if an optimization introduces stack spills (`spilled_bytes > 0`) or crosses an 8-GPR occupancy cliff without reducing global memory bytes moved.
+2. **Tier 2 (Batched replay + M5 causal diagnosis)**:
+   ```sh
+   metal-perf profile <trace.gputrace> --out <dir>
+   metal-perf counters <dir> --encoder <N> --peak-bw <GB/s> [--dispatches] --json
+   ```
+   - `profile` batches `list`/`info` queries (`16–24×` faster), runs two sessions for full counter groups, and captures `heatmap/compute` `_top100.json` hotspots.
+   - `counters` emits causal per-group diagnosis: `diagnosis.bottleneck`, `omu_dominant_cause`, `aliased` (`< 3` APS samples / `< 20 µs`), `bw_saturated` (`>= 88%` peak BW), and `heatmap_top100`.
+3. **Tier 3 (Uninstrumented thermal-gated LOC-regularized acceptance)**:
+   ```sh
+   metal-perf telemetry status --wait-cool --max-gpu-temp 58 --json
+   metal-perf ab run --delta-loc <N> --lambda-ms 0.005 --min-gain-pct 1.0 --variant a=... --variant b=... --metric <regex> --out <dir> --json
+   ```
+   - Polls `AppleSMC` (`TVDG` GPU max °C, `TVMR`/`TVMX` DRAM max °C, `F0Ac`/`F1Ac`, `PHPS`/`PSTR`) + `IOReport` (`PMP0` `DCS BW`, `AFR BW`, `AGX Mem Latency`, `GPU Stats` `GPUPH` + `GPU_CLTM`/`PWRCTRL`/`PMU_RC`/`GPU_PPM`), records `<out>/telemetry.json`, and fails/rejects if `GPU_CLTM` throttles.
+   - Accepts only when `!any_cltm_throttled && ((gain_pct >= min_gain_pct && J_cand < J_base) || (delta_loc < 0 && gain_pct >= -0.2))`.
 
 ## Six causal identifiability laws
 
-1. **Non-negative dependency isolation**: replay jitter can push `knockout_seconds < isolated_seconds + barrier_seconds`. Always clamp `barrier = max(0, barrier_seconds)` and `in_place = max(0, knockout_seconds - isolated_seconds - barrier_seconds)`; never let a negative barrier measurement masquerade as a positive `in place` dependency stall.
-2. **Roofline saturation mask**: when a kernel already streams at `>= 88%` of measured peak read bandwidth (`bytes / (isolated_seconds * 1e9) >= 0.88 * peak_GBs`) and its primary limiters are LLC/MMU/memory stalls, compute-tile or launch-limiter optimizations cannot recover meaningful step time. Only byte-reduction (`quantization`, eliminating re-reads) moves the floor.
-3. **Separate fusable glue from core operators**: tag layout/quantize/split/concat/gather/norm/activation/stage kernels as `fusable` (`exists` term applies) and keep core matrix/attention/state-scan kernels distinct (`behind uzu` or dispatch-count reduction applies, never `"remove"`).
-4. **One causal family per ranked row**: deduplicate overlapping attributions (`behind uzu`, `in place`, `barriers`, `exists`) by `(step, causal_family)` so one problem never occupies four to six rows of the gradient. Attach a concrete **falsifier** to every surviving row.
-5. **APS 20 µs Nyquist aliasing guard**: Xcode's timeline counter stream samples roughly every `20 µs`. Any kernel whose mean dispatch duration is `< 20 µs` or whose counter column shows `< 3` samples suffers severe sampling aliasing: mark timeline limiters `aliased` and inspect `metal-perf counters --dispatches` (`compute_kernel`) or `isolated_seconds` instead.
-6. **Empirical-Bayes realization shrinkage + LOC penalty**: shrink observed `(sum_measured / sum_ceiling)` toward the prior (`(sum_measured + W * prior) / (sum_ceiling + W)` with `W = 1.5 ms`, `prior = 0.6` for `behind uzu` and `0.3` otherwise) and subtract `lambda * estimated_LOC` so small clean wins outrank speculative kernel rewrites.
+1. **Non-negative dependency isolation**: replay jitter can push `knockout_seconds < isolated_seconds + barrier_seconds`. Always clamp `barrier = max(0, barrier_seconds)` and `in_place = max(0, knockout_seconds - isolated_seconds - barrier_seconds)`.
+2. **Roofline saturation mask**: when a kernel already streams at `>= 88%` of measured peak read bandwidth (`bw_saturated: true`), compute-tile or launch-limiter edits cannot recover meaningful step time; only byte-reduction moves the floor.
+3. **Separate fusable glue from core operators**: tag layout/quantize/split/concat/gather/norm/activation kernels as `fusable` (`exists`) and keep core matrix/attention/state-scan kernels distinct (`behind uzu` or dispatch reduction).
+4. **One causal family per ranked row**: deduplicate overlapping attributions by `(step, causal_family)` and attach a concrete falsifier to every surviving row.
+5. **APS 20 µs Nyquist aliasing guard**: kernels shorter than `~20 µs` or with `< 3` samples are flagged `aliased: true`; rely on `--dispatches`, `heatmap`, and static `metal-perf shader` metadata instead.
+6. **Empirical-Bayes realization shrinkage + LOC penalty**: shrink `(sum_measured / sum_ceiling)` toward `(sum_measured + W * prior) / (sum_ceiling + W)` (`W = 1.5 ms`, `prior = 0.6` for `behind uzu`, `0.3` otherwise) and subtract `lambda * estimated_LOC`.
 
 ## Context & trajectory hygiene
 
-- Following `Kevin-32B` and `karpathy/autoresearch`, never keep failed trial patches or verbose raw traces in active agent context.
-- Collapse every rejected or infeasible attempt into a single structured line in the experiment ledger (mechanism, hypothesis metric before/after, uninstrumented A/B result, falsification reason) plus `state.json`, and revert code cleanly before the next step.
-
-## Cross-platform generalization
-
-Optimize abstractions that compile cleanly and measurably across backends (Metal 4 `mtl-rs`, Vulkan 1.4, CUDA, Apple ANE, Hexagon QNN, Pixel NPU, Thunderbolt RDMA) rather than single-device hacks: dispatch fusion, byte-range dependency proving (`access` intervals), shared buffer residency, and host-GPU overlap generalize everywhere; hardware-specific micro-tuning stays strictly behind `DeviceProfile` capability gates.
+- Collapse rejected or infeasible attempts into one structured JSONL ledger line (mechanism, hypothesis metric before/after, A/B or `shader` falsification result) plus `state.json`, and revert cleanly before the next step.
 
 ## Canonical autonomous optimization prompt
 
 ```text
-You are an autonomous systems & kernel performance engineer running a causal gradient-descent loop.
-Goal: minimize J(code) = ms(code) + 0.005 * max(0, delta_LOC) subject to exact numerical parity
-and zero step-time allocations.
+You are an autonomous systems & kernel performance engineer running a 3-tier causal gradient-descent loop.
+Goal: minimize J(code) = ms(code) + 0.005 * max(0, delta_LOC) with exact numerical parity and zero step-time allocations.
 
-Protocol on every iteration:
-1. Telemetry gate: run `metal-perf telemetry status --json` and require `ready_for_bench == true`.
-2. Measure: capture profile + counters (`--dispatches` when per-dispatch <20us), run causal
-   gradient ranker (negative barriers clamped, >=88% peak BW saturated kernels masked, 1 row per
-   causal family, <3 sample APS counters marked aliased, Empirical-Bayes + LOC penalty applied).
-3. Select the top unrejected `(step, family, mechanism)` with an explicit `falsifier`.
-4. Falsify in <=30 min with the cheapest probe (capability query, dispatch comparison, or knockout).
-5. Build the minimal clean fix (reuse/consolidate first; negative delta_LOC wins on ties).
-6. Screen (`ABBA`, noise <2%, exact output parity) -> Accept (`metal-perf ab run`, cooled,
-   interleaved, median ratio <=0.99 or >=3% kernel gain without step regression).
-7. Record 1 line to JSONL ledger, revert rejects (do not retain failed code in context), update
-   nulls/docs if a systematic rule changed, commit concise lowercase line.
+Protocol per iteration:
+1. Tier 2 Diagnose: run batched `metal-perf profile` + `metal-perf counters --encoder N --peak-bw <GB/s> --json`;
+   skip >=88% BW-saturated rows for tile/ALU tweaks and treat `aliased: true` rows via `--dispatches` + `shader`.
+2. Tier 1 Static Gate: edit candidate and run `metal-perf shader <src> --function <fn> --json` (<100ms).
+   Abort before benchmarking if unexpected spills (`spilled_bytes > 0`) or 8-GPR occupancy cliff regressions appear.
+3. Falsify in <=30 min with the cheapest correctness/oracle test and isolated check.
+4. Tier 3 Accept: `metal-perf telemetry status --wait-cool --json`, then `metal-perf ab run --delta-loc <N> --json`
+   (ABBA, CLTM-gated, writes telemetry.json + summary.json). Keep iff verdict == "keep".
+5. Record 1 JSONL ledger line, revert rejects immediately, update docs/nulls if a systematic rule changed, commit concisely.
 ```

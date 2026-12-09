@@ -1,15 +1,35 @@
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
 
 use clap::Args;
-use regex::bytes::Regex;
+use serde::Serialize;
 
-use super::Error;
+const GPU_MACH_O_MAGIC: &[u8] = &[0xCF, 0xFA, 0xED, 0xFE, 0x13, 0x00, 0x00, 0x01];
 
-const GPU_MACH_O_MAGIC: &str = r"(?-u)\xCF\xFA\xED\xFE\x13\x00\x00\x01";
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("could not read {path}")]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("could not write {path}")]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("`getconf DARWIN_USER_CACHE_DIR` failed")]
+    CacheDirectory(#[source] io::Error),
+    #[error("no Metal shader cache under {0}; run the workload first or pass --cache")]
+    NoCache(PathBuf),
+    #[error("failed to serialize JSON output")]
+    Json(#[from] serde_json::Error),
+}
 
 #[derive(Debug, Args)]
 pub struct ExtractArgs {
@@ -28,6 +48,26 @@ pub struct ExtractArgs {
     /// Output directory
     #[arg(long)]
     out: PathBuf,
+    /// Emit structured JSON output
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ExtractedBinary {
+    name: String,
+    archive: String,
+    offset: usize,
+    path: PathBuf,
+    bytes: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ExtractReport {
+    cache: PathBuf,
+    out: PathBuf,
+    written: usize,
+    binaries: Vec<ExtractedBinary>,
 }
 
 impl ExtractArgs {
@@ -40,31 +80,25 @@ impl ExtractArgs {
             path: self.out.clone(),
             source,
         })?;
-        let magic = Regex::new(GPU_MACH_O_MAGIC)?;
-        let names = self
-            .names
-            .iter()
-            .map(|name| Ok((name.as_str(), Regex::new(&regex::escape(name))?)))
-            .collect::<Result<Vec<_>, Error>>()?;
-        let path = self.path.as_deref().map(regex::escape).map(|path| Regex::new(&path)).transpose()?;
-        let debug_line = Regex::new("__debug_line")?;
+        let path_bytes = self.path.as_deref().map(str::as_bytes);
+        let debug_line = b"__debug_line";
 
-        let mut written = 0;
+        let mut binaries = Vec::new();
         for data_path in function_archives(&cache)? {
             let data = fs::read(&data_path).map_err(|source| Error::Read {
                 path: data_path.clone(),
                 source,
             })?;
             let archive = data_path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            let starts: Vec<usize> = magic.find_iter(&data).map(|found| found.start()).collect();
+            let starts = find_subslice_offsets(&data, GPU_MACH_O_MAGIC);
             for (index, &start) in starts.iter().enumerate() {
                 let binary = &data[start..starts.get(index + 1).copied().unwrap_or(data.len())];
-                if path.as_ref().is_some_and(|path| !path.is_match(binary))
-                    || (self.require_debug && !debug_line.is_match(binary))
+                if path_bytes.is_some_and(|needle| !contains_subslice(binary, needle))
+                    || (self.require_debug && !contains_subslice(binary, debug_line))
                 {
                     continue;
                 }
-                let Some((name, _)) = names.iter().find(|(_, pattern)| pattern.is_match(binary)) else {
+                let Some(name) = self.names.iter().find(|name| contains_subslice(binary, name.as_bytes())) else {
                     continue;
                 };
                 let target = self.out.join(format!("{}__{archive}_{start:x}.bin", file_safe(name)));
@@ -72,13 +106,55 @@ impl ExtractArgs {
                     path: target.clone(),
                     source,
                 })?;
-                println!("{} {}", target.display(), binary.len());
-                written += 1;
+                if !self.json {
+                    println!("{} {}", target.display(), binary.len());
+                }
+                binaries.push(ExtractedBinary {
+                    name: name.clone(),
+                    archive: archive.clone(),
+                    offset: start,
+                    path: target,
+                    bytes: binary.len(),
+                });
             }
         }
-        println!("cache {}: wrote {written} binaries", cache.display());
+        if self.json {
+            let report = ExtractReport {
+                cache,
+                out: self.out.clone(),
+                written: binaries.len(),
+                binaries,
+            };
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        } else {
+            println!("cache {}: wrote {} binaries", cache.display(), binaries.len());
+        }
         Ok(())
     }
+}
+
+fn find_subslice_offsets(
+    haystack: &[u8],
+    needle: &[u8],
+) -> Vec<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return Vec::new();
+    }
+    let mut offsets = Vec::new();
+    let mut pos = 0;
+    while let Some(rel) = haystack[pos..].windows(needle.len()).position(|window| window == needle) {
+        let offset = pos + rel;
+        offsets.push(offset);
+        pos = offset + needle.len();
+    }
+    offsets
+}
+
+fn contains_subslice(
+    haystack: &[u8],
+    needle: &[u8],
+) -> bool {
+    needle.is_empty() || haystack.windows(needle.len()).any(|window| window == needle)
 }
 
 fn default_cache() -> Result<PathBuf, Error> {
@@ -135,4 +211,26 @@ fn file_safe(name: &str) -> String {
         })
         .take(80)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::extract::{GPU_MACH_O_MAGIC, contains_subslice, file_safe, find_subslice_offsets};
+
+    #[test]
+    fn finds_gpu_macho_slices_without_regex() {
+        let mut blob = vec![0u8; 12];
+        blob.extend_from_slice(GPU_MACH_O_MAGIC);
+        blob.extend_from_slice(b"kernel_a__debug_line");
+        blob.extend_from_slice(GPU_MACH_O_MAGIC);
+        blob.extend_from_slice(b"kernel_b");
+
+        let offsets = find_subslice_offsets(&blob, GPU_MACH_O_MAGIC);
+        assert_eq!(offsets, [12, 40]);
+        assert!(contains_subslice(&blob[12..40], b"__debug_line"));
+        assert!(!contains_subslice(&blob[40..], b"__debug_line"));
+        assert!(find_subslice_offsets(&blob, b"").is_empty());
+        assert!(contains_subslice(&blob, b""));
+        assert_eq!(file_safe("ns::kern<0>"), "ns__kern_0_");
+    }
 }

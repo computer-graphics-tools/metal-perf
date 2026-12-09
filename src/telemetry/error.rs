@@ -24,16 +24,21 @@ pub enum Error {
         query: &'static str,
         status: i32,
     },
-    #[error("GPURawCounter error: {0}")]
-    RawCounter(String),
     #[error("failed to spawn {program}")]
     Spawn {
         program: String,
         #[source]
         source: io::Error,
     },
-    #[error("invalid regex")]
-    Regex(#[from] regex::Error),
+    #[error("telemetry cooldown timed out after {timeout_s}s: {reason}")]
+    CooldownTimeout {
+        timeout_s: u64,
+        reason: String,
+    },
+    #[error("command failed with exit code {exit_code}")]
+    CommandFailed {
+        exit_code: i32,
+    },
     #[error("invalid C string argument")]
     NulByte(#[from] NulError),
     #[error("failed to format JSON output")]

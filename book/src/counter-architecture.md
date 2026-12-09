@@ -26,17 +26,33 @@ Customer macOS builds hide proprietary hardware counter names behind SHA-256 ide
 
 ## Why `gpudebug` needs two sessions and `xctrace` drops compute counters
 
-- **Why `gpudebug profile run` exposes only 10 memory groups until reload**: `/usr/bin/gpudebug` tracks distinct profile session states (`"Profile: not loaded"`, `"Profile: loaded (collected)"`, `"Profile: loaded (session [%ld])"`). Running `profile run --embed` leaves the session in `collected` state, so calling `profile load` in the same session answers `"Profile data already loaded."` and exposes only raw memory groups. Closing that session and opening a fresh session triggers `profile load` -> `loaded (session [N])` -> full `GTAGX2StreamDataShaderProfilerProcessor` expansion (~33 counter groups and shader timelines).
+- **Why `gpudebug profile run` exposes only 10 memory groups until reload**: `/usr/bin/gpudebug` tracks distinct profile session states (`"Profile: not loaded"`, `"Profile: loaded (collected)"`, `"Profile: loaded (session [%ld])"`). Running `profile run --embed` leaves the session in `collected` state, so calling `profile load` in the same session answers `"Profile data already loaded."` and exposes only raw memory groups. Closing that session and opening a fresh session triggers `profile load` -> `loaded (session [N])` -> full `GTAGX2StreamDataShaderProfilerProcessor` expansion (~33 counter groups and shader timelines). Batched `-c` / stdin `list` and `info` queries run 16–24× faster per call than spawning `gpudebug` per node, while `fetch` still completes reliably once per invocation and exposes `heatmap/compute/<type>` `_top100.json` maps on dispatch nodes.
 - **Why `xctrace` GPU Counters emits only `"RT Unit Active"`**: Legacy Instruments plugins (`GPUCounters.instrdst` + CLIPS rules in `binding-rules.clp` binding `gpu-aps-stream` / `gpu-counter-value`) fail to expand the modern AGX3/HAL300 obfuscated raw counter graph into compute counters and surface only the `"RT Unit Active"` schema entry.
 - **Why `metalperftrace` produces no headless compute counters**: `MetalMetrics` contains 41 ObjC methods exclusively attached to `CAMetalLayer` drawable/frame presentation (`MTLMetricsService_Impl`, `MTLMetricsPerFrameMetrics_Impl`), so headless compute command queues emit zero metrics there.
 
-## Sudoless `libIOReport.dylib` & `pmgr` DVFS telemetry
+## Verified M5 (`17.4+` / `AGXPSLimiters.inl`) physical constants & static compiler reflection
+
+IDA Pro disassembly of `GTShaderProfiler` (`sub_271A68` / `AGXPSLimiters.inl`) and static compiler metadata probes on `AGXMetalG17X` / `xcrun metal-tt` (`applegpu_g17s`) establish the exact AGX3 physical occupancy & static reflection model used by `metal-perf shader`:
+
+| Metric / field | Verified M5 value / slot | Source |
+| --- | --- | --- |
+| Max resident SIMD groups / core | `96` (`3,072` threads/core at SIMD width `32`) | `AGXPSLimiters.inl` (`sub_271A68`) |
+| Register file / core | `208 KiB` (`104` 8-GPR pair-blocks, allocated in SG pairs) | `AGXPSLimiters.inl` (`sub_271A68`) |
+| Max threadgroup memory / core & per-TG | `32,768 B` (`16 B` allocation granularity) | `AGXPSLimiters.inl` & `maxThreadgroupMemoryLength` |
+| Compute issue slots & NAX partitions / core | `16` issue slots/cycle, `4` NAX partitions/core, `16 B` stack L1 beats | `AGXPSLimiters.inl` (`sub_271A68`) |
+| In-process Metal compiler statistics | `MTLPipelineOption` `(1 << 18) \| 3` (`0x40003`) populates 27 stats in `15–95 ms` | `-[AGXG17XFamilyComputePipeline ...]` probe |
+| Offline `__GPU_METADATA,__compute` FlatBuffer | Vtable slots `0` (temp GPR), `1` (uGPR), `14` (spill bytes), `28` (TG mem), `31` (invariant spill), `56`/`57` (NAX scratch), `76` (const temp GPR) | `xcrun metal-tt -arch <arch>` Mach-O probe |
+
+## Sudoless `AppleSMC` & `libIOReport.dylib` telemetry
 
 Without root or special entitlements, `metal-perf telemetry` reads:
 
-- **`/usr/lib/libIOReport.dylib`** connecting to `IOReportHub` (`IOServiceOpen` + `IOConnectMapMemory`):
-  - `"GPU Stats"` (`GPUPH`, State format, error sentinel `residency == 0x8000000000000000`, `duty = residency / sum` in `0.0..=1.0` or `NAN`): P-state residencies in ~24 MHz ticks across `OFF`, `P1..P13` (on M5 Max).
-  - Decoded from IOKit `AppleARMIODevice` `pmgr` property `"voltage-states9"` (`(freq_hz: u32, mv: u32)` little-endian pairs): maps `P1..P13` to physical frequencies (`338 MHz..1,620 MHz` on M5 Max).
+- **Direct `AppleSMC` (`IOServiceOpen` type 0, selector `2`, 80-byte `KeyData_t`)**:
+  - Temperatures (°C): `TVDG` (GPU die max; sensor index varies, so `TVDG` is canonical), `TVMR`/`TVMX` (DRAM thermal max — note `Tm*` keys report `MCPU0`/`MCPU1` cores on M5 Max `T6050`, never DRAM), `TVDc` (CPU cluster), `TVDA` (ANE).
+  - Fan RPM & board power (W): `F0Ac`/`F1Ac`, `PHPS` (SoC package total), `PSTR` (system total), `PDTR` (DC-in), `PPSC` (CPU subsystem), `PPMC` (memory controller), `PC0C`/`PO0R` (PCore/SoC).
+- **`/usr/lib/libIOReport.dylib`** (`IOReportHub`):
+  - `"PMP0"` (`Histogram` buckets): `"DCS BW"` (`AMCC RD/WR/RD+WR`, `'  32GB/s'..'1024GB/s'` where bin 0 is the `[0..32]` idle bin and non-idle bins use bucket midpoint `upper - 16 GB/s`), `"AFR BW"`, and `"AGX Mem Latency"` (`'64Cyc'..'4096Cyc'`).
+  - `"GPU Stats"` (`GPUPH`, State format, error sentinel `0x8000000000000000`): P-state residencies in ~24 MHz ticks across `OFF`, `P1..P13`, mapped via IOKit `pmgr` `"voltage-states9"` (`index 0 = 0 Hz` OFF; `P1..P13 = 338..1,620 MHz`, distinct from `"voltage-states31"` where `index 0 = 338 MHz`). Also tracks `GPU_CLTM`, `PWRCTRL`, `PMU_RC`, and `GPU_PPM` throttling states.
   - `"Energy Model"` (Simple format, error sentinel `i64::MIN`): `"GPU Energy"` reports real unprivileged `nJ` deltas (`1.0–2.3 W`+ under GPU load), whereas per-cluster `MCPU*`, `PCPU*`, `DRAM0`, and `ANE0` counters return exact `0` unprivileged and are marked `n/a` rather than misreported as zero power.
 - **IOKit `IOAccelerator` `PerformanceStatistics`**: `"Device Utilization %"`, `"In use system memory"`, and `"Alloc system memory"`.
 - **`NSProcessInfo.processInfo.thermalState`**: `Nominal`, `Fair`, `Serious`, or `Critical`.

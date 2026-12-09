@@ -82,7 +82,8 @@ When a question is about data layout ("which lane owns which element of an MXU f
 access pattern coalesced"), write a tiny kernel that answers it directly:
 
 - To see element ownership, store `thread_index_in_simdgroup` into the output.
-- To compare read orders, time two orders over the same bytes, as `metal-perf access-pattern` does.
+- To inspect static register/spill/NAX-scratch pressure and exact AGX3 occupancy cliffs without running on the GPU (`<100 ms`), run `metal-perf shader <file.metal|.metallib> --function <fn> --threads-per-tg <N> --grid-tgs <G> --json` (uses `MTLPipelineOption 0x40003` or offline `xcrun metal-tt -arch <arch>` FlatBuffer `__GPU_METADATA`).
+- To compare memory access or layout changes cleanly on hardware, add a microbenchmark variant or run `metal-perf ab run` over the compiled kernels rather than relying on static byte counts.
 
 Compile it at runtime with `newLibraryWithSource` and read the result back. Such a probe settles in
 minutes what reading headers cannot.

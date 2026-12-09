@@ -15,9 +15,10 @@ macOS 27.2.1 (26B131), December 2026.
    profile shows only the memory counter groups** (bandwidth, MMU, last-level cache, L2, texture:
    10 groups); only a session that loads the embedded profile shows all of them (about 33: also
    occupancy and its influences, instruction throughput, ALU, F16/F32/integer, Neural Accelerator,
-   L1, shader launch). `profile load` in the session that ran the profile answers "already
-   loaded" and does not help. The performance tree fills in asynchronously; it polls until
-   `performance/commands` lists `disp0`.
+   L1, shader launch, plus per-dispatch `heatmap/compute` top-100 hotspots). `profile load` in the
+   session that ran the profile answers `"already loaded"` and does not help. Batched `-c` / stdin
+   `list` and `info` queries run 16–24× faster per node; the performance tree fills in asynchronously,
+   so it polls until `performance/commands` lists `disp0`.
 
    `--skip-profile` skips step 2 for a trace that already holds an embedded profile.
    `--session N` skips both steps and reads a session whose profile is already loaded.
@@ -30,7 +31,8 @@ macOS 27.2.1 (26B131), December 2026.
    | `shaders.json` | shaders sorted by cost, with producer-reported invocation counts | |
    | `dispatch_counters.json` | per-dispatch `compute_kernel` counters from `performance/commands/dispN/counters/compute_kernel` for the `--top` costliest dispatches (`metal-perf counters --dispatches`) | per-dispatch (relative only for scaled GEMM instruction counts) |
    | `shader__compN.json` | `{name, intervals: [{begin_ns, end_ns}]}` | separate, with gaps between command buffers |
-   | `compiler_statistics.json` | `info compN --all` for the `--top` costliest shaders: instructions, ALU, FP16/FP32/INT16/INT32, device loads and stores, temp and uniform registers, spilled bytes, threadgroup memory | |
+   | `heatmap_<group>_top100.json` / `counters` `heatmap_top100` | Fetches `heatmap/compute/<type>` top-100 hotspot instructions/PCs from `dispN` when exposed |
+| `compiler_statistics.json` | Batched `info compN --all` for the `--top` costliest shaders plus AGX3 occupancy tiers (also available pre-trace via `metal-perf shader`) | |
    | `counters/<group>__<counter>.json` | `{name, unit, average, samples: [{t, v}]}`, about every 20 µs | encoder time |
 
 5. It closes a session it created, unless `--keep-open` is given.

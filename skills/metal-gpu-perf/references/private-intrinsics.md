@@ -8,13 +8,8 @@ re-run the steps below after every toolchain update.
 
 ## Find and type them
 
-1. `metal-perf intrinsics --pattern '<regex>'` lists names from the intrinsic table of the versioned
-   `metal-as`. Families: `llvm.agx.` (sampling), `llvm.agx1.`, `llvm.agx2.`, `llvm.agx3.` (MXU,
-   cache control, masked memory).
-2. `metal-perf intrinsics --pattern '<regex>' --signatures` recovers each return type and
-   parameter from the verifier in `metal-as`. Overloaded slots print as `{a | b}` or `any` and need
-   a mangled name suffix (`.v8bf16.v8bf16`, `.v4i32.p1v4i32`). Lines ending in `unsolved:` need a
-   type outside the candidate set or hang the assembler.
+1. List candidate names from the intrinsic string table of the versioned `metal-as` (`usr/metal/<version>/bin/air-as`): e.g. `strings ... | grep '^llvm\.agx'`. Families: `llvm.agx.` (sampling), `llvm.agx1.`, `llvm.agx2.`, `llvm.agx3.` (MXU, cache control, masked memory).
+2. Use `metal-perf shader <source.metal|.metallib> --arch applegpu_g17s --json` to verify register/spill/NAX-scratch effects of intrinsics in compiled shaders without touching the GPU, and test candidate IR stubs directly with `xcrun metal-as` / `xcrun metal-objdump`.
 3. `metal-perf air <library> --top 200` counts `llvm.agx*` call sites in Apple's code:
    `MetalPerformancePrimitives.framework/.../libTensorOps.rtlib` and the toolchain runtime
    libraries in `usr/metal/<version>/lib/applegpu-nt/*.metallib` (packed bitcode, read directly).

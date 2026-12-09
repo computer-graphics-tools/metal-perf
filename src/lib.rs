@@ -1,25 +1,23 @@
 //! Command-line instruments for Apple GPU (Metal) compute performance work.
 //!
-//! Every subcommand wraps one measurement or analysis step: bandwidth ceilings, `gpudebug` profile
-//! collection and analysis, Metal shader cache extraction, DWARF attribution of GPU binaries, AIR
-//! intrinsic call trees, private `llvm.agx*` intrinsic signatures, interleaved A/B benchmarking and `xctrace` table aggregation.
+//! Covers bandwidth ceilings, unprivileged AppleSMC/IOReport telemetry, sub-100ms static AGX3 shader analysis,
+//! batched `gpudebug` trace profiling and M5 causal diagnostics, DWARF attribution, AIR call trees, and
+//! thermal-gated LOC-regularized A/B benchmarking.
 
 mod ab;
 mod air;
-mod cache;
+mod air_module;
+mod bandwidth;
 mod capture;
-mod cli;
 mod command;
 mod dwarf;
 mod error;
-mod gpudebug;
-mod intrinsics;
-mod probe;
+mod extract;
+mod gpu_binary;
 mod profile;
+mod shader;
 mod statistics;
 mod telemetry;
-mod text;
-mod xctrace;
 
-pub use cli::Cli;
+pub use command::Cli;
 pub use error::Error;

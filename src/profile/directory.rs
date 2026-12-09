@@ -1,0 +1,932 @@
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+    str::FromStr,
+};
+
+use regex::Regex;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+
+use crate::profile::Error;
+
+const SPLIT_TOLERANCE_NS: i64 = 50;
+const GIB_TO_GB: f64 = 1.073_741_824;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Encoder {
+    pub name: String,
+    pub begin_ns: i64,
+    pub end_ns: i64,
+    pub kick_idle_gap_before_ns: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlap_before_ns: Option<i64>,
+}
+
+impl Encoder {
+    fn from_row(row: &Value) -> Option<Self> {
+        let values = row["values"].as_array()?;
+        let name = values.first()?["value"].as_str()?.trim_matches('"').to_owned();
+        Some(Self {
+            name,
+            begin_ns: values.get(1)?["value"].as_i64()?,
+            end_ns: values.get(2)?["value"].as_i64()?,
+            kick_idle_gap_before_ns: None,
+            overlap_before_ns: None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+pub struct Interval {
+    pub begin_ns: i64,
+    pub end_ns: i64,
+}
+
+#[derive(Deserialize)]
+pub struct ShaderTimeline {
+    pub name: String,
+    pub intervals: Vec<Interval>,
+}
+
+impl ShaderTimeline {
+    pub fn merged_intervals(&self) -> Vec<Interval> {
+        let mut ordered = self.intervals.clone();
+        ordered.sort_by_key(|interval| interval.begin_ns);
+        let mut merged: Vec<Interval> = Vec::with_capacity(ordered.len());
+        for interval in ordered {
+            match merged.last_mut() {
+                Some(last) if (interval.begin_ns - last.end_ns).abs() < SPLIT_TOLERANCE_NS => {
+                    last.end_ns = interval.end_ns;
+                },
+                _ => merged.push(interval),
+            }
+        }
+        merged
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ShaderInterval {
+    pub begin_ns: i64,
+    pub end_ns: i64,
+    pub shader: String,
+}
+
+#[derive(Deserialize)]
+pub struct CounterSample {
+    pub t: f64,
+    pub v: f64,
+}
+
+#[derive(Deserialize)]
+pub struct CounterSeries {
+    pub unit: Option<String>,
+    pub samples: Vec<CounterSample>,
+}
+
+impl CounterSeries {
+    pub fn window_mean(
+        &self,
+        spans: &[(f64, f64)],
+    ) -> (f64, usize) {
+        let mut sum = 0.0;
+        let mut count = 0;
+        for &(begin, end) in spans {
+            let first = self.samples.partition_point(|sample| sample.t < begin);
+            let last = self.samples.partition_point(|sample| sample.t <= end);
+            for sample in &self.samples[first..last.max(first)] {
+                sum += sample.v;
+                count += 1;
+            }
+        }
+        (
+            if count == 0 {
+                f64::NAN
+            } else {
+                sum / count as f64
+            },
+            count,
+        )
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ShaderGroup {
+    pub label: String,
+    pub pattern: Regex,
+}
+
+impl ShaderGroup {
+    pub fn all() -> Result<Self, Error> {
+        Ok(Self {
+            label: "all".to_owned(),
+            pattern: Regex::new(".*")?,
+        })
+    }
+}
+
+impl FromStr for ShaderGroup {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let (label, pattern) = text.split_once('=').ok_or_else(|| Error::GroupSyntax(text.to_owned()))?;
+        if label.is_empty() {
+            return Err(Error::GroupSyntax(text.to_owned()));
+        }
+        Ok(Self {
+            label: label.to_owned(),
+            pattern: Regex::new(pattern)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct EncoderShadersEntry {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index: Option<usize>,
+    pub encoder: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shaders: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CausalDiagnosis {
+    pub mean_interval_us: f64,
+    pub max_samples: usize,
+    pub aliased: bool,
+    pub read_bw_gbs: Option<f64>,
+    pub write_bw_gbs: Option<f64>,
+    pub bw_roofline_pct: Option<f64>,
+    pub bw_saturated: bool,
+    pub occupancy_pct: Option<f64>,
+    pub omu_target_pct: Option<f64>,
+    pub omu_dominant_cause: Option<&'static str>,
+    pub nax_utilization_pct: Option<f64>,
+    pub nax_limiter_pct: Option<f64>,
+    pub nax_stall_pct: Option<f64>,
+    pub stack_spill_read_gbs: Option<f64>,
+    pub primary_limiter: Option<(String, f64)>,
+    pub causal_action: &'static str,
+}
+
+impl CausalDiagnosis {
+    pub fn analyze(
+        spans: &[(f64, f64)],
+        counters: &[(String, CounterSeries)],
+        peak_bw_gbs: Option<f64>,
+    ) -> Self {
+        let mean_interval_us = if spans.is_empty() {
+            0.0
+        } else {
+            spans.iter().map(|&(begin, end)| (end - begin).max(0.0)).sum::<f64>() / spans.len() as f64 / 1e3
+        };
+
+        let mut max_samples = 0usize;
+        let mut read_bw_gbs = None;
+        let mut write_bw_gbs = None;
+        let mut stack_spill_read_gbs = None;
+        let mut occupancy_pct = None;
+        let mut omu_target_pct = None;
+        let mut nax_utilization_pct = None;
+        let mut nax_limiter_pct = None;
+        let mut primary_limiter: Option<(String, f64)> = None;
+        let mut reg_influence: Option<f64> = None;
+        let mut l1_influence: Option<f64> = None;
+        let mut mem_influence: Option<f64> = None;
+
+        for (name, series) in counters {
+            let (mean, count) = series.window_mean(spans);
+            max_samples = max_samples.max(count);
+            if !mean.is_finite() {
+                continue;
+            }
+            let metric = name.rsplit_once('/').map_or(name.as_str(), |(_, tail)| tail);
+            let unit = series.unit.as_deref();
+            match metric {
+                "gpu_read_bandwidth" => read_bw_gbs = Some(to_si_gbs(mean, unit)),
+                "gpu_write_bandwidth" => write_bw_gbs = Some(to_si_gbs(mean, unit)),
+                "stack_l1_read_bandwidth" => stack_spill_read_gbs = Some(to_si_gbs(mean, unit)),
+                "kernel_occupancy" => occupancy_pct = Some(mean),
+                "occupancy_manager_target" => omu_target_pct = Some(mean),
+                "neural_accelerator_utilization" => nax_utilization_pct = Some(mean),
+                "neural_accelerator_limiter" => nax_limiter_pct = Some(mean),
+                "register_pressure_influence" => reg_influence = Some(mean),
+                "register_pressure_influence_normalized" => {
+                    if reg_influence.is_none() {
+                        reg_influence = Some(mean);
+                    }
+                },
+                "l1_cache_pressure_influence" | "l1_pressure_influence" => l1_influence = Some(mean),
+                "l1_cache_pressure_influence_normalized" | "l1_pressure_influence_normalized" => {
+                    if l1_influence.is_none() {
+                        l1_influence = Some(mean);
+                    }
+                },
+                "memory_request_stalls_influence" => mem_influence = Some(mean),
+                "memory_request_stalls_influence_normalized" if mem_influence.is_none() => {
+                    mem_influence = Some(mean);
+                },
+                _ => {},
+            }
+            if metric.ends_with("_limiter") && primary_limiter.as_ref().is_none_or(|(_, current)| mean > *current) {
+                primary_limiter = Some((name.clone(), mean));
+            }
+        }
+
+        let aliased = max_samples < 3 || mean_interval_us < 20.0;
+        let bw_roofline_pct = match (read_bw_gbs, peak_bw_gbs) {
+            (Some(read), Some(peak)) if peak > 0.0 => Some(read / peak * 100.0),
+            _ => None,
+        };
+        let bw_saturated = bw_roofline_pct.is_some_and(|pct| pct >= 88.0);
+        let omu_dominant_cause = [
+            ("register_pressure", reg_influence),
+            ("l1_cache_pressure", l1_influence),
+            ("memory_request_stalls", mem_influence),
+        ]
+        .into_iter()
+        .filter_map(|(label, value)| value.filter(|v| *v > 0.0).map(|v| (label, v)))
+        .max_by(|left, right| left.1.total_cmp(&right.1))
+        .map(|(label, _)| label);
+
+        let nax_stall_pct = match (nax_limiter_pct, nax_utilization_pct) {
+            (Some(limiter), Some(util)) => Some((limiter - util).max(0.0)),
+            _ => None,
+        };
+
+        let mut diagnosis = Self {
+            mean_interval_us,
+            max_samples,
+            aliased,
+            read_bw_gbs,
+            write_bw_gbs,
+            bw_roofline_pct,
+            bw_saturated,
+            occupancy_pct,
+            omu_target_pct,
+            omu_dominant_cause,
+            nax_utilization_pct,
+            nax_limiter_pct,
+            nax_stall_pct,
+            stack_spill_read_gbs,
+            primary_limiter,
+            causal_action: "",
+        };
+        diagnosis.causal_action = diagnosis.decide_causal_action();
+        diagnosis
+    }
+
+    fn decide_causal_action(&self) -> &'static str {
+        if self.aliased {
+            return "aliased_inspect_dispatches";
+        }
+        if self.bw_saturated {
+            return "roofline_saturated_reduce_bytes";
+        }
+        if self.stack_spill_read_gbs.is_some_and(|bw| bw > 0.0) {
+            return "eliminate_stack_spills";
+        }
+        let omu_throttled = self.omu_target_pct.is_some_and(|target| target < 100.0)
+            || (self.omu_target_pct.is_none() && self.occupancy_pct.is_some_and(|occ| occ < 50.0));
+        if omu_throttled && let Some(cause) = self.omu_dominant_cause {
+            return match cause {
+                "register_pressure" => "reduce_register_pressure",
+                "l1_cache_pressure" => "reduce_l1_cache_pressure",
+                "memory_request_stalls" => "reduce_memory_stalls",
+                _ => "inspect_occupancy_manager",
+            };
+        }
+        if self.nax_stall_pct.is_some_and(|stall| stall >= 15.0)
+            || (self.nax_utilization_pct.is_some_and(|util| util > 0.0 && util < 40.0)
+                && self.nax_limiter_pct.is_some_and(|limiter| limiter < 50.0))
+        {
+            return "unstarve_nax_operand_prep";
+        }
+        if let Some((limiter_name, limiter_val)) = &self.primary_limiter {
+            if *limiter_val <= 0.0 {
+                return "no_dominant_bottleneck";
+            }
+            let lower = limiter_name.to_ascii_lowercase();
+            if lower.contains("instruction_throughput")
+                || lower.contains("shader_core")
+                || lower.contains("alu")
+                || lower.contains("f16")
+                || lower.contains("f32")
+            {
+                return "reduce_instruction_issue";
+            }
+            if lower.contains("last_level_cache")
+                || lower.contains("l1_cache")
+                || lower.contains("l2")
+                || lower.contains("mmu")
+                || lower.contains("address_generation")
+            {
+                return "optimize_cache_or_locality";
+            }
+            if lower.contains("launch") {
+                return "reduce_launch_overhead";
+            }
+            return "inspect_primary_limiter";
+        }
+        if self.read_bw_gbs.is_some() || self.occupancy_pct.is_some() {
+            return "no_dominant_bottleneck";
+        }
+        "insufficient_counters"
+    }
+}
+
+fn to_si_gbs(
+    value: f64,
+    unit: Option<&str>,
+) -> f64 {
+    let uses_decimal_gb = unit.is_some_and(|text| {
+        let lower = text.to_ascii_lowercase();
+        lower.contains("gb") && !lower.contains("gib")
+    });
+    if uses_decimal_gb {
+        value
+    } else {
+        value * GIB_TO_GB
+    }
+}
+
+pub struct ProfileDirectory {
+    path: PathBuf,
+    encoders: Vec<Encoder>,
+    segments: Vec<Vec<ShaderInterval>>,
+    aligned_to_encoder_time: bool,
+    compiler_statistics: HashMap<String, Value>,
+}
+
+struct TimelineItem {
+    timeline_id: String,
+    shader: String,
+    intervals: Vec<Interval>,
+}
+
+impl ProfileDirectory {
+    pub fn load(path: &Path) -> Result<Self, Error> {
+        let encoders_path = path.join("timeline_encoders.json");
+        let listing: Value = read_json(&encoders_path)?;
+        let mut encoders = listing["children"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(Encoder::from_row)
+            .collect::<Option<Vec<_>>>()
+            .ok_or(Error::Layout {
+                path: encoders_path,
+                reason: "an encoder row lacks a name, begin or end",
+            })?;
+
+        for index in 1..encoders.len() {
+            let delta = encoders[index].begin_ns - encoders[index - 1].end_ns;
+            encoders[index].kick_idle_gap_before_ns = Some(delta.max(0));
+            encoders[index].overlap_before_ns = (delta < 0).then_some(-delta);
+        }
+
+        let mut timelines = Vec::new();
+        let mut saw_shader_file = false;
+        for entry in list_directory(path)? {
+            let file_name = entry.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            if let Some(stem) = file_name.strip_prefix("shader__").and_then(|rest| rest.strip_suffix(".json")) {
+                saw_shader_file = true;
+                let timeline: ShaderTimeline = read_json(&entry)?;
+                let intervals = timeline.merged_intervals();
+                timelines.push(TimelineItem {
+                    timeline_id: stem.to_owned(),
+                    shader: timeline.name,
+                    intervals,
+                });
+            }
+        }
+        if !saw_shader_file {
+            return Err(Error::NoShaders(path.to_owned()));
+        }
+
+        let encoder_shaders_path = path.join("encoder_shaders.json");
+        let (segments, aligned_to_encoder_time) = if encoder_shaders_path.exists() {
+            let entries: Vec<EncoderShadersEntry> = read_json(&encoder_shaders_path)?;
+            (align_with_encoder_shaders(&encoders, &timelines, &entries), true)
+        } else {
+            let mut intervals: Vec<ShaderInterval> = timelines
+                .into_iter()
+                .flat_map(|item| {
+                    let shader = item.shader;
+                    item.intervals.into_iter().map(move |interval| ShaderInterval {
+                        begin_ns: interval.begin_ns,
+                        end_ns: interval.end_ns,
+                        shader: shader.clone(),
+                    })
+                })
+                .collect();
+            if intervals.is_empty() {
+                return Err(Error::NoShaders(path.to_owned()));
+            }
+            intervals.sort_by_key(|interval| interval.begin_ns);
+            (split_at_largest_gaps(intervals, encoders.len()), false)
+        };
+
+        let statistics_path = path.join("compiler_statistics.json");
+        let mut compiler_statistics = HashMap::new();
+        if statistics_path.exists() {
+            let rows: Value = read_json(&statistics_path)?;
+            for row in rows.as_array().into_iter().flatten() {
+                if let Some(shader) = row["shader"].as_str() {
+                    compiler_statistics.entry(shader.to_owned()).or_insert_with(|| row["statistics"].clone());
+                }
+            }
+        }
+
+        Ok(Self {
+            path: path.to_owned(),
+            encoders,
+            segments,
+            aligned_to_encoder_time,
+            compiler_statistics,
+        })
+    }
+
+    pub fn segments(&self) -> &[Vec<ShaderInterval>] {
+        &self.segments
+    }
+
+    pub fn encoder(
+        &self,
+        index: usize,
+    ) -> Option<&Encoder> {
+        self.encoders.get(index)
+    }
+
+    pub fn encoder_count(&self) -> usize {
+        self.encoders.len()
+    }
+
+    pub fn compiler_statistics(
+        &self,
+        shader: &str,
+    ) -> Option<&Value> {
+        self.compiler_statistics.get(shader)
+    }
+
+    pub fn encoder_spans(
+        &self,
+        encoder_index: usize,
+        pattern: &Regex,
+    ) -> Vec<(f64, f64)> {
+        let Some(encoder) = self.encoders.get(encoder_index) else {
+            return Vec::new();
+        };
+        let Some(segment) = self.segments.get(encoder_index) else {
+            return Vec::new();
+        };
+        let offset = if self.aligned_to_encoder_time {
+            0.0
+        } else {
+            segment.first().map_or(0.0, |first| (encoder.begin_ns - first.begin_ns) as f64)
+        };
+        segment
+            .iter()
+            .filter(|interval| pattern.is_match(&interval.shader))
+            .map(|interval| (interval.begin_ns as f64 + offset, interval.end_ns as f64 + offset))
+            .collect()
+    }
+
+    pub fn counters(&self) -> Result<Vec<(String, CounterSeries)>, Error> {
+        let directory = self.path.join("counters");
+        let mut counters = Vec::new();
+        for path in list_directory(&directory)? {
+            let Some(stem) = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()) else {
+                continue;
+            };
+            if path.extension().is_some_and(|extension| extension == "json") {
+                let mut series: CounterSeries = read_json(&path)?;
+                series.samples.sort_by(|left, right| left.t.total_cmp(&right.t));
+                counters.push((stem.replacen("__", "/", 1), series));
+            }
+        }
+        counters.sort_by(|left, right| left.0.cmp(&right.0));
+        Ok(counters)
+    }
+
+    pub fn dispatch_counters(&self) -> Result<Value, Error> {
+        let path = self.path.join("dispatch_counters.json");
+        if !path.exists() {
+            return Err(Error::NoDispatchCounters(self.path.clone()));
+        }
+        read_json(&path)
+    }
+}
+
+fn align_with_encoder_shaders(
+    encoders: &[Encoder],
+    timelines: &[TimelineItem],
+    entries: &[EncoderShadersEntry],
+) -> Vec<Vec<ShaderInterval>> {
+    let mut segments = vec![Vec::new(); encoders.len()];
+    if encoders.is_empty() {
+        return segments;
+    }
+
+    let entry_by_index: HashMap<usize, &EncoderShadersEntry> =
+        entries.iter().filter_map(|entry| entry.index.map(|index| (index, entry))).collect();
+    let entry_by_name: HashMap<&str, &EncoderShadersEntry> =
+        entries.iter().map(|entry| (entry.encoder.as_str(), entry)).collect();
+    let positional_fallback = entries.len() == encoders.len();
+    let allowed: Vec<(HashSet<&str>, HashSet<&str>)> = encoders
+        .iter()
+        .enumerate()
+        .map(|(index, encoder)| {
+            let entry = entry_by_index
+                .get(&index)
+                .copied()
+                .or_else(|| entry_by_name.get(encoder.name.as_str()).copied())
+                .or_else(|| positional_fallback.then(|| entries.get(index)).flatten());
+            entry.map_or_else(
+                || (HashSet::new(), HashSet::new()),
+                |entry| {
+                    let ids: HashSet<&str> = entry.ids.iter().flatten().map(String::as_str).collect();
+                    let shaders: HashSet<&str> = entry.shaders.iter().flatten().map(String::as_str).collect();
+                    (ids, shaders)
+                },
+            )
+        })
+        .collect();
+
+    let matches_encoder = |index: usize, item: &TimelineItem| -> bool {
+        let (ids, shaders) = &allowed[index];
+        ids.contains(item.timeline_id.as_str()) || shaders.contains(item.shader.as_str())
+    };
+
+    let anchor = (0..encoders.len()).find_map(|index| {
+        let earliest = timelines
+            .iter()
+            .filter(|item| matches_encoder(index, item))
+            .flat_map(|item| item.intervals.iter().map(|interval| interval.begin_ns))
+            .min()?;
+        Some((index, earliest))
+    });
+    let Some((anchor_index, earliest_begin_ns)) = anchor else {
+        return segments;
+    };
+    let global_offset = encoders[anchor_index].begin_ns - earliest_begin_ns;
+
+    for item in timelines {
+        let candidates: Vec<usize> = (0..encoders.len()).filter(|&index| matches_encoder(index, item)).collect();
+        if candidates.is_empty() {
+            continue;
+        }
+        for interval in &item.intervals {
+            let shifted_begin = interval.begin_ns + global_offset;
+            let shifted_end = interval.end_ns + global_offset;
+            let target = if candidates.len() == 1 {
+                candidates[0]
+            } else {
+                let mid = shifted_begin + (shifted_end - shifted_begin) / 2;
+                *candidates
+                    .iter()
+                    .max_by(|&&left, &&right| {
+                        let left_enc = &encoders[left];
+                        let right_enc = &encoders[right];
+                        let left_overlap =
+                            (shifted_end.min(left_enc.end_ns) - shifted_begin.max(left_enc.begin_ns)).max(0);
+                        let right_overlap =
+                            (shifted_end.min(right_enc.end_ns) - shifted_begin.max(right_enc.begin_ns)).max(0);
+                        let left_mid_dist =
+                            (mid - (left_enc.begin_ns + (left_enc.end_ns - left_enc.begin_ns) / 2)).abs();
+                        let right_mid_dist =
+                            (mid - (right_enc.begin_ns + (right_enc.end_ns - right_enc.begin_ns) / 2)).abs();
+                        left_overlap.cmp(&right_overlap).then_with(|| right_mid_dist.cmp(&left_mid_dist))
+                    })
+                    .unwrap_or(&candidates[0])
+            };
+            segments[target].push(ShaderInterval {
+                begin_ns: shifted_begin,
+                end_ns: shifted_end,
+                shader: item.shader.clone(),
+            });
+        }
+    }
+
+    for segment in &mut segments {
+        segment.sort_by_key(|interval| interval.begin_ns);
+    }
+    segments
+}
+
+fn split_at_largest_gaps(
+    intervals: Vec<ShaderInterval>,
+    count: usize,
+) -> Vec<Vec<ShaderInterval>> {
+    if count <= 1 || intervals.len() < 2 {
+        return vec![intervals];
+    }
+    let mut gaps: Vec<(i64, usize)> =
+        intervals.windows(2).enumerate().map(|(index, pair)| (pair[1].begin_ns - pair[0].end_ns, index)).collect();
+    gaps.sort_by(|left, right| right.cmp(left));
+    let mut cuts: Vec<usize> = gaps.into_iter().take(count - 1).map(|(_, index)| index + 1).collect();
+    cuts.sort_unstable();
+    let mut segments = Vec::with_capacity(count);
+    let mut rest = intervals;
+    for cut in cuts.into_iter().rev() {
+        segments.push(rest.split_off(cut));
+    }
+    segments.push(rest);
+    segments.reverse();
+    segments
+}
+
+fn list_directory(path: &Path) -> Result<Vec<PathBuf>, Error> {
+    let read = |source| Error::Read {
+        path: path.to_owned(),
+        source,
+    };
+    fs::read_dir(path).map_err(read)?.map(|entry| entry.map(|entry| entry.path()).map_err(read)).collect()
+}
+
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, Error> {
+    let bytes = fs::read(path).map_err(|source| Error::Read {
+        path: path.to_owned(),
+        source,
+    })?;
+    serde_json::from_slice(&bytes).map_err(|source| Error::Parse {
+        path: path.to_owned(),
+        source,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::PathBuf, process};
+
+    use serde_json::json;
+
+    use crate::profile::directory::{
+        CausalDiagnosis, CounterSample, CounterSeries, Interval, ProfileDirectory, ShaderInterval, ShaderTimeline,
+        split_at_largest_gaps,
+    };
+
+    fn series(
+        unit: Option<&str>,
+        samples: &[(f64, f64)],
+    ) -> CounterSeries {
+        CounterSeries {
+            unit: unit.map(str::to_owned),
+            samples: samples
+                .iter()
+                .map(|&(t, v)| CounterSample {
+                    t,
+                    v,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn splits_the_timeline_at_the_largest_gaps() {
+        let shader = "kernel".to_owned();
+        let intervals = [(0, 10), (12, 20), (500, 510), (511, 520), (9000, 9010)]
+            .map(|(begin_ns, end_ns)| ShaderInterval {
+                begin_ns,
+                end_ns,
+                shader: shader.clone(),
+            })
+            .to_vec();
+        let segments = split_at_largest_gaps(intervals, 3);
+        let lengths: Vec<usize> = segments.iter().map(Vec::len).collect();
+        assert_eq!(lengths, [2, 2, 1]);
+        assert_eq!(segments[1][0].begin_ns, 500);
+    }
+
+    #[test]
+    fn merges_intervals_less_than_50_ns_apart() {
+        let timeline = ShaderTimeline {
+            name: "kernel".to_owned(),
+            intervals: vec![
+                Interval {
+                    begin_ns: 1000,
+                    end_ns: 1500,
+                },
+                Interval {
+                    begin_ns: 0,
+                    end_ns: 400,
+                },
+                Interval {
+                    begin_ns: 420,
+                    end_ns: 900,
+                },
+            ],
+        };
+        assert_eq!(
+            timeline.merged_intervals(),
+            vec![
+                Interval {
+                    begin_ns: 0,
+                    end_ns: 900,
+                },
+                Interval {
+                    begin_ns: 1000,
+                    end_ns: 1500,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn averages_samples_inside_the_spans() {
+        let series = CounterSeries {
+            unit: Some("Count".to_owned()),
+            samples: (0..10)
+                .map(|index| CounterSample {
+                    t: index as f64 * 10.0,
+                    v: index as f64,
+                })
+                .collect(),
+        };
+        assert_eq!(series.window_mean(&[(10.0, 30.0), (85.0, 95.0)]), (3.75, 4));
+        let (mean, count) = series.window_mean(&[(1.0, 2.0)]);
+        assert!(mean.is_nan());
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn preserves_capture_units_and_missing_status() {
+        let series: CounterSeries =
+            serde_json::from_str(r#"{"unit":"GiB / Second","samples":[{"t":10,"v":2},{"t":20,"v":4}]}"#).unwrap();
+        assert_eq!(series.unit.as_deref(), Some("GiB / Second"));
+        assert_eq!(series.window_mean(&[(10.0, 20.0)]), (3.0, 2));
+        let missing: CounterSeries = serde_json::from_str(r#"{"samples":[]}"#).unwrap();
+        assert_eq!(missing.unit, None);
+    }
+
+    #[test]
+    fn detects_aps_nyquist_aliasing() {
+        let few_samples = vec![(
+            "instruction_throughput/instruction_throughput_limiter".to_owned(),
+            series(Some("%"), &[(10.0, 80.0), (30.0, 82.0)]),
+        )];
+        let diag_few = CausalDiagnosis::analyze(&[(0.0, 50_000.0)], &few_samples, Some(500.0));
+        assert!(diag_few.aliased);
+        assert_eq!(diag_few.max_samples, 2);
+        assert_eq!(diag_few.causal_action, "aliased_inspect_dispatches");
+
+        let short_kernel = vec![(
+            "instruction_throughput/instruction_throughput_limiter".to_owned(),
+            series(Some("%"), &[(1.0, 75.0), (5.0, 75.0), (10.0, 75.0), (15.0, 75.0)]),
+        )];
+        let diag_short = CausalDiagnosis::analyze(&[(0.0, 18_000.0)], &short_kernel, Some(500.0));
+        assert!(diag_short.aliased);
+        assert!(diag_short.mean_interval_us < 20.0);
+        assert_eq!(diag_short.causal_action, "aliased_inspect_dispatches");
+    }
+
+    #[test]
+    fn masks_saturated_kernels_at_or_above_88_percent_bandwidth() {
+        let counters = vec![
+            (
+                "bandwidth/gpu_read_bandwidth".to_owned(),
+                series(Some("GiB / Second"), &[(10.0, 100.0), (30.0, 100.0), (50.0, 100.0)]),
+            ),
+            (
+                "l1_read_bandwidth/stack_l1_read_bandwidth".to_owned(),
+                series(Some("GiB/s"), &[(10.0, 4.0), (30.0, 4.0), (50.0, 4.0)]),
+            ),
+            (
+                "instruction_throughput/instruction_throughput_limiter".to_owned(),
+                series(Some("%"), &[(10.0, 70.0), (30.0, 70.0), (50.0, 70.0)]),
+            ),
+        ];
+        // 100 GiB/s * 1.073741824 = 107.374 GB/s -> 89.48% of 120.0 GB/s (>= 88%)
+        let diag = CausalDiagnosis::analyze(&[(0.0, 60_000.0)], &counters, Some(120.0));
+        assert!(!diag.aliased);
+        assert!(diag.bw_saturated);
+        assert!(diag.bw_roofline_pct.is_some_and(|pct| pct >= 88.0));
+        assert_eq!(diag.causal_action, "roofline_saturated_reduce_bytes");
+    }
+
+    #[test]
+    fn prioritizes_nonzero_stack_spills_over_other_limiters() {
+        let counters = vec![
+            (
+                "bandwidth/gpu_read_bandwidth".to_owned(),
+                series(Some("GiB / Second"), &[(10.0, 40.0), (30.0, 40.0), (50.0, 40.0)]),
+            ),
+            (
+                "l1_read_bandwidth/stack_l1_read_bandwidth".to_owned(),
+                series(Some("GiB/s"), &[(10.0, 2.5), (30.0, 2.5), (50.0, 2.5)]),
+            ),
+            ("occupancy/kernel_occupancy".to_owned(), series(Some("%"), &[(10.0, 30.0), (30.0, 30.0), (50.0, 30.0)])),
+            (
+                "occupancy_manager/occupancy_manager_target".to_owned(),
+                series(Some("%"), &[(10.0, 60.0), (30.0, 60.0), (50.0, 60.0)]),
+            ),
+            (
+                "occupancy_target_influences/register_pressure_influence".to_owned(),
+                series(Some("%"), &[(10.0, 80.0), (30.0, 80.0), (50.0, 80.0)]),
+            ),
+            (
+                "instruction_throughput/instruction_throughput_limiter".to_owned(),
+                series(Some("%"), &[(10.0, 90.0), (30.0, 90.0), (50.0, 90.0)]),
+            ),
+        ];
+        let diag = CausalDiagnosis::analyze(&[(0.0, 80_000.0)], &counters, Some(500.0));
+        assert!(!diag.aliased);
+        assert!(!diag.bw_saturated);
+        assert!(diag.stack_spill_read_gbs.is_some_and(|bw| bw > 0.0));
+        assert_eq!(diag.causal_action, "eliminate_stack_spills");
+    }
+
+    #[test]
+    fn identifies_omu_dominant_cause() {
+        let counters = vec![
+            ("occupancy/kernel_occupancy".to_owned(), series(Some("%"), &[(10.0, 45.0), (30.0, 45.0), (50.0, 45.0)])),
+            (
+                "occupancy_manager/occupancy_manager_target".to_owned(),
+                series(Some("%"), &[(10.0, 62.0), (30.0, 62.0), (50.0, 62.0)]),
+            ),
+            (
+                "occupancy_target_influences/register_pressure_influence".to_owned(),
+                series(Some("%"), &[(10.0, 20.0), (30.0, 20.0), (50.0, 20.0)]),
+            ),
+            (
+                "occupancy_target_influences/l1_cache_pressure_influence".to_owned(),
+                series(Some("%"), &[(10.0, 75.0), (30.0, 75.0), (50.0, 75.0)]),
+            ),
+            (
+                "occupancy_target_influences/memory_request_stalls_influence".to_owned(),
+                series(Some("%"), &[(10.0, 15.0), (30.0, 15.0), (50.0, 15.0)]),
+            ),
+        ];
+        let diag = CausalDiagnosis::analyze(&[(0.0, 80_000.0)], &counters, Some(500.0));
+        assert_eq!(diag.omu_dominant_cause, Some("l1_cache_pressure"));
+        assert_eq!(diag.causal_action, "reduce_l1_cache_pressure");
+    }
+
+    #[test]
+    fn aligns_empty_encoder_without_shifting_subsequent_encoders() {
+        let root: PathBuf = std::env::temp_dir().join(format!("metal-perf-test-align-{}", process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        fs::write(
+            root.join("timeline_encoders.json"),
+            serde_json::to_vec(&json!({
+                "children": [
+                    { "name": "ce0", "values": [{ "value": "\"enc0\"" }, { "value": 0 }, { "value": 40_000 }] },
+                    { "name": "ce1", "values": [{ "value": "\"enc1\"" }, { "value": 50_000 }, { "value": 53_000 }] },
+                    { "name": "ce2", "values": [{ "value": "\"enc2\"" }, { "value": 70_000 }, { "value": 120_000 }] }
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        fs::write(
+            root.join("encoder_shaders.json"),
+            serde_json::to_vec(&json!([
+                { "encoder": "enc0", "ids": ["comp0"], "shaders": ["k0"] },
+                { "encoder": "enc1", "ids": [], "shaders": [] },
+                { "encoder": "enc2", "ids": ["comp1"], "shaders": ["k2"] }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        fs::write(
+            root.join("shader__comp0.json"),
+            serde_json::to_vec(&json!({
+                "name": "k0",
+                "intervals": [{ "begin_ns": 1_000_000, "end_ns": 1_035_000 }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        fs::write(
+            root.join("shader__comp1.json"),
+            serde_json::to_vec(&json!({
+                "name": "k2",
+                "intervals": [{ "begin_ns": 1_072_000, "end_ns": 1_118_000 }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let dir = ProfileDirectory::load(&root).unwrap();
+        let _ = fs::remove_dir_all(&root);
+
+        assert_eq!(dir.encoder_count(), 3);
+        assert_eq!(dir.encoder(1).unwrap().kick_idle_gap_before_ns, Some(10_000));
+        assert_eq!(dir.encoder(2).unwrap().kick_idle_gap_before_ns, Some(17_000));
+        assert_eq!(dir.segments()[0].len(), 1);
+        assert!(dir.segments()[1].is_empty());
+        assert_eq!(dir.segments()[2].len(), 1);
+        assert_eq!(dir.segments()[0][0].shader, "k0");
+        assert_eq!(dir.segments()[2][0].shader, "k2");
+        assert_eq!(dir.segments()[2][0].begin_ns, 72_000);
+    }
+}

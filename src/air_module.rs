@@ -4,13 +4,40 @@ use std::{
 };
 
 use regex::Regex;
-
-use super::ir_function::IrFunction;
+use serde::Serialize;
 
 static DEFINITION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"^define\b[^@]*@("(?:[^"\\]|\\.)*"|[-\w.$]+)"#).expect("valid definition pattern"));
 static CALL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?:^|\s)call\b[^@]*@("(?:[^"\\]|\\.)*"|[-\w.$]+)"#).expect("valid call pattern"));
+
+#[derive(Default)]
+pub struct IrFunction {
+    pub name: String,
+    pub instructions: usize,
+    pub calls: Vec<(String, usize)>,
+}
+
+impl IrFunction {
+    pub fn add_call(
+        &mut self,
+        callee: &str,
+    ) {
+        match self.calls.iter_mut().find(|(name, _)| name == callee) {
+            Some((_, count)) => *count += 1,
+            None => self.calls.push((callee.to_owned(), 1)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CallNode {
+    pub callee: String,
+    pub call_sites: usize,
+    pub defined_instructions: Option<usize>,
+    pub recursive: bool,
+    pub children: Vec<CallNode>,
+}
 
 #[derive(Default)]
 pub struct IrModule {
@@ -93,33 +120,62 @@ impl IrModule {
         missing
     }
 
-    pub fn print_calls(
+    pub fn collect_calls(
         &self,
         name: &str,
         weight: usize,
         depth: usize,
         stack: &mut Vec<String>,
         intrinsics: &mut HashMap<String, usize>,
-    ) {
+    ) -> Vec<CallNode> {
         let Some(function) = self.get(name) else {
-            return;
+            return Vec::new();
         };
-        let prefix = " ".repeat(2 + 7 * stack.len());
+        let mut nodes = Vec::with_capacity(function.calls.len());
         stack.push(name.to_owned());
         for (callee, count) in &function.calls {
             if is_counted(callee) {
                 *intrinsics.entry(callee.clone()).or_default() += count * weight;
             }
-            match self.get(callee) {
+            let (defined_instructions, recursive, children) = match self.get(callee) {
                 Some(child) if depth > 0 && !stack.contains(callee) => {
-                    println!("{prefix}{count:>5}x {callee} ({} instructions)", child.instructions);
-                    self.print_calls(callee, weight * count, depth - 1, stack, intrinsics);
+                    let children = self.collect_calls(callee, weight * count, depth - 1, stack, intrinsics);
+                    (Some(child.instructions), false, children)
                 },
-                Some(child) => println!("{prefix}{count:>5}x {callee} (defined, {} instructions)", child.instructions),
-                None => println!("{prefix}{count:>5}x {callee}"),
-            }
+                Some(child) => (Some(child.instructions), stack.contains(callee), Vec::new()),
+                None => (None, false, Vec::new()),
+            };
+            nodes.push(CallNode {
+                callee: callee.clone(),
+                call_sites: *count,
+                defined_instructions,
+                recursive,
+                children,
+            });
         }
         stack.pop();
+        nodes
+    }
+}
+
+pub fn print_call_nodes(
+    nodes: &[CallNode],
+    level: usize,
+) {
+    let prefix = " ".repeat(2 + 7 * level);
+    for node in nodes {
+        match (node.defined_instructions, node.children.is_empty()) {
+            (Some(instructions), false) => {
+                println!("{prefix}{:>5}x {} ({instructions} instructions)", node.call_sites, node.callee);
+                print_call_nodes(&node.children, level + 1);
+            },
+            (Some(instructions), true) => {
+                println!("{prefix}{:>5}x {} (defined, {instructions} instructions)", node.call_sites, node.callee);
+            },
+            (None, _) => {
+                println!("{prefix}{:>5}x {}", node.call_sites, node.callee);
+            },
+        }
     }
 }
 
@@ -136,7 +192,7 @@ fn is_intrinsic(name: &str) -> bool {
 mod tests {
     use std::collections::HashMap;
 
-    use super::IrModule;
+    use crate::air_module::IrModule;
 
     const IR: &str = r#"
 define internal fastcc void @"helper.1"(<8 x i8> %0) #1 {
@@ -169,11 +225,12 @@ define void @kernel(i8 addrspace(1)* %0) local_unnamed_addr #0 {
             [
                 ("helper.1".to_owned(), 2),
                 ("air.wg.barrier".to_owned(), 1),
-                ("llvm.agx3.load.with.cachectl.global.v4i32.p1v4i32".to_owned(), 1)
+                ("llvm.agx3.load.with.cachectl.global.v4i32.p1v4i32".to_owned(), 1),
             ]
         );
         let mut totals = HashMap::new();
-        module.print_calls("kernel", 1, 1, &mut Vec::new(), &mut totals);
+        let nodes = module.collect_calls("kernel", 1, 1, &mut Vec::new(), &mut totals);
+        assert_eq!(nodes.len(), 3);
         assert_eq!(totals["air.simdgroup_matrix_16x16x16_widening_multiply_accumulate.s.s.v8i32.v8i8.v8i8.v8i32"], 4);
         assert_eq!(totals["air.wg.barrier"], 1);
         assert_eq!(totals["llvm.agx3.load.with.cachectl.global.v4i32.p1v4i32"], 1);

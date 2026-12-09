@@ -50,15 +50,15 @@ Use the existing workload harness where it measures the intended unit. Keep capt
 
 GPU start/end feedback measures a complete GPU span without adding timestamp commands. Divide by dispatch count only when the harness's dependency and repetition policy justify that normalization. Host wall time includes different costs.
 
-`metal-perf ab run` runs every variant once per round and reverses variant order on alternating rounds. It supports an explicit cooldown and discarded leading rounds:
+`metal-perf ab run` verifies thermal/idle readiness via `AppleSMC` + `IOReport` (unless `--no-telemetry-gate`), runs every variant once per round in alternating ABBA order with an explicit cooldown and discarded leading rounds, samples live `AppleSMC` / `PMP0` / `GPU Stats` telemetry per run into `telemetry.json`, automatically invalidates runs if `GPU_CLTM` throttles, and evaluates the LOC-regularized objective `J(code) = ms + lambda * max(0, delta_loc)` in `summary.json`:
 
 ```sh
 metal-perf ab run \
   --variant 'baseline=<baseline command>' \
-  --variant 'baseline_repeat=<same baseline command>' \
   --variant 'candidate=<candidate command>' \
-  --rounds 4 --discard 1 --cooldown 10 \
-  --metric '<one numeric capture group>' --out <owned output directory>
+  --rounds 4 --discard 1 --cooldown 20 \
+  --delta-loc 0 --lambda-ms 0.005 \
+  --metric '<one numeric capture group>' --out <owned output directory> --json
 ```
 
 The command is an example policy, not a sufficient sample size for every workload. Freeze a unit in the metric expression. If output can switch between ns, µs and ms, use an existing fixed-unit harness mode or explicitly validate conversion before comparison.

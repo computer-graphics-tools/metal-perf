@@ -1,144 +1,79 @@
 ---
 name: metal-gpu-perf
-description: Measure, explain and speed up Apple GPU (Metal) compute kernels with evidence instead of guesses. Covers the bandwidth roofline, gpucapture and gpudebug traces, per-shader GPU time, hardware counters and limiters, compiler statistics (registers, spills), DWARF line attribution of compiled GPU binaries, AIR intrinsic call trees (including Metal Performance Primitives and MXU tensor ops), System Trace gaps, and interleaved A/B benchmarks, all through the `metal-perf` CLI. Use it whenever someone works on Metal shader or kernel performance, asks why a GPU kernel is slow or whether it saturates the GPU, mentions a .gputrace, gpudebug, gpucapture, xctrace, Metal System Trace, GPU counters, occupancy, register spills, memory bandwidth, the neural accelerator or MXU, or simdgroup matrix ops, or wants to compare two builds of GPU code on a Mac. Use it even when no tool is named.
+description: Measure, explain and speed up Apple GPU (Metal) compute kernels with evidence instead of guesses. Covers the bandwidth roofline, <100 ms static AGX3 shader/occupancy cliff analysis (`metal-perf shader`), unprivileged AppleSMC + IOReport (`PMP0`, `GPU Stats`, `Energy Model`) thermal/bandwidth telemetry, gpucapture and batched gpudebug trace profiling with M5 causal diagnosis & heatmaps, DWARF line/inline attribution, AIR intrinsic call trees, and thermal-gated LOC-regularized interleaved A/B benchmarks via the `metal-perf` CLI (with `--json` support). Use whenever working on Metal shader/kernel performance, traces (`.gputrace`, `gpudebug`, `gpucapture`), GPU counters, occupancy cliffs, register spills, memory bandwidth, Neural Accelerator (MXU), or comparing GPU code changes on macOS.
 ---
 
 # Metal GPU performance
 
-GPU performance work goes wrong in two ways. People optimize what they assume is slow, and they
-accept speedups that are really noise. This skill avoids both: first locate the cost with the
-profiler, then explain it with counters and compiled-code evidence, then accept a change only from
-interleaved, uninstrumented runs.
+GPU performance work fails in two predictable ways: optimizing bandwidth-saturated kernels that sit
+at a hardware ceiling, and accepting noisy timing wins or LOC bloat that cannot generalize. Avoid
+both through a strict three-tier evidence loop in `metal-perf` (`--json` on every subcommand):
 
-All instruments live in one CLI, `metal-perf`. Its source is at
-<https://github.com/computer-graphics-tools/metal-perf>. Check it with `metal-perf --version`. If it
-is missing, install it:
-
-```sh
-cargo install --git https://github.com/computer-graphics-tools/metal-perf --locked
-```
-
-It drives `gpucapture` and `gpudebug` (in `/usr/bin` with Xcode 27 and later), `xcrun metal-objdump`
-(the Metal toolchain) and `xctrace`. These Apple tools change with each Xcode release. At the start
-of a new investigation, confirm each one with `xcrun --find <tool>` (one name per call) and skim
-`<tool> --help`. When `metal-perf` reports an Apple tool failure, the message carries that tool's
-output: read it before retrying.
+- **Install / check**: `metal-perf --version` (from this repo: `cargo install --path . --locked`).
+- **Apple tools**: `gpucapture`, `gpudebug` (Xcode 27+), `xcrun metal-tt`, `xcrun metal-objdump`
+  (`xcodebuild -downloadComponent MetalToolchain` if missing). Discover with `xcrun --find <tool>`.
 
 ## Which instrument answers which question
 
 | Question | Command |
 | --- | --- |
-| `What is the memory ceiling of this GPU?` | `metal-perf bandwidth` |
-| `Is the GPU cool and idle before benchmarking?` | `metal-perf telemetry status [--json]` |
-| `How much GPU energy, power, and clock did a run use?` | `metal-perf telemetry run [--json] -- <command>` |
-| `Which hardware and derived counters exist on this GPU?` | `metal-perf telemetry catalog [--filter <regex>]` |
-| Is a different weight layout worth writing? | `metal-perf access-pattern --rows R --row-bytes B` |
-| What does the first command after idle cost? | `metal-perf idle-gap --private-bytes N` |
-| Record a GPU trace of a run | `metal-perf capture --out run.gputrace -- <command>` |
-| Profile the trace and fetch everything | `metal-perf profile run.gputrace --out prof` |
-| Which shaders take the time, and their registers and spills? | `metal-perf shaders prof` |
-| `What limits a kernel: bandwidth, issue, cache, MXU, occupancy?` | `metal-perf counters prof --encoder N --group label=regex ...` (or `--dispatches` for per-dispatch `compute_kernel` counts) |
-| Which source lines produce the most code? | `metal-perf extract ...` then `metal-perf lines X.bin` |
-| Which inlined functions produce the most code? | `metal-perf inlines X.bin` |
-| Which `air.*` intrinsics does a kernel or an MPP op lower to? | `metal-perf air <metallib or rtlib> --function regex --depth N` |
-| Which private `llvm.agx*` intrinsics exist, with which signatures? | `metal-perf intrinsics --pattern regex --signatures` |
-| Is the CPU leaving the GPU idle between command buffers? | `xctrace record` (System Trace), then `metal-perf xctrace` |
-| Is change B faster than A? | `metal-perf ab run --variant a=... --variant b=... --metric regex --out dir` |
+| What is the memory bandwidth ceiling? | `metal-perf bandwidth [--gib N] [--json]` |
+| Does an edit spill or cross an AGX3 8-GPR occupancy cliff? (`<100 ms`, no GPU run) | `metal-perf shader <file.metal\|.metallib> --function fn [--threads-per-tg N] [--grid-tgs G] [--arch host\|applegpu_g17s] [--json]` |
+| Is the GPU cool & idle (`TVDG`, `TVMR`, `GPUPH`, `PMP0`, `GPU_CLTM`)? | `metal-perf telemetry status [--wait-cool] [--max-gpu-temp 58] [--json]` |
+| What GPU energy, DRAM bandwidth (`PMP0`), MHz, and peak temps occurred? | `metal-perf telemetry run [--json] -- <command>` |
+| Record a bounded GPU trace | `metal-perf capture --out run.gputrace -- <command>` |
+| Batch-profile trace + per-dispatch counters + heatmap hotspots | `metal-perf profile run.gputrace --out prof [--json]` |
+| Which shaders take the time, plus regs, spills, AGX3 tier? | `metal-perf shaders prof [--json]` |
+| Why is an encoder/kernel slow (limiters, OMU cause, aliasing, BW mask)? | `metal-perf counters prof --encoder N --peak-bw <GB/s> [--group k=regex] [--dispatches] [--json]` |
+| Which source lines / inlined functions emit the most GPU bytes? | `metal-perf extract ...` then `metal-perf lines X.bin [--json]` & `inlines X.bin [--json]` |
+| Which `air.*` / `llvm.agx*` intrinsics does a kernel lower to? | `metal-perf air <metallib\|rtlib> --function regex --depth N [--json]` |
+| Does change B beat A under thermal gating & LOC regularization? | `metal-perf ab run --delta-loc <N> --lambda-ms 0.005 --variant a=... --variant b=... --metric regex --out dir [--json]` |
 
-## Workflow
+## Three-tier optimization loop
 
-1. **Establish the roofline.** Run `metal-perf bandwidth` once per machine. A decode-style kernel
-   that streams weights is memory-bound. Its target is bytes moved ÷ measured peak read bandwidth.
-   Compute that number before tuning anything, because it shows how much headroom exists.
-2. **Get a clean baseline.** Use the uninstrumented release build of the real workload. Prefer GPU
-   time per command buffer (`gpuEndTime - gpuStartTime`) logged by the application over wall time
-   or tokens per second. See `references/measurement.md`.
-3. **Capture a small trace.** Use one or two iterations: every command buffer lands in the trace,
-   and profiling time grows with it. Use `metal-perf capture`, or the application's own capture
-   hook (`MTLCaptureManager`) when it has one.
-4. **Profile and break down.** Run `metal-perf profile`, then `metal-perf shaders`. Take the top
-   kernels by total time per encoder. Note their `regs` and `spill` columns: spills show up as
-   `stack` L1 traffic and usually cost more than they look.
-5. **Explain each hot kernel with counters.** Run `metal-perf counters` with one `--group` per
-   kernel family and compare the columns. How to read the limiters is below. Kernels shorter than
-   about 40 µs get unreliable windows: check each counter cell's sample count and unit.
-6. **Go below the source.** For a kernel whose counters point at instruction issue, use `extract`,
-   `lines` and `inlines` to find the source lines and inlined helpers that generate the most code.
-   Use `air` to see which intrinsics are actually emitted, for example whether a matmul reaches the
-   MXU (`air.simdgroup_matrix_16x16x16_*`) or falls back to ALU code. See
-   `references/instruction-level.md`.
-7. **Form a hypothesis, change one thing, measure.** Validate a layout idea with `access-pattern`
-   before implementing it. Check the result with `metal-perf ab run`: at least 4 rounds, a cooldown
-   before each run, round 1 discarded, paired ratios. Report the geomean ratio, the per-round
-   ratios and the best-run ratio together.
-8. **Close what you opened.** `metal-perf profile` closes the `gpudebug` session it created unless
-   you pass `--keep-open`. Never terminate sessions you did not create, and never run
-   `gpudebug --terminate all`.
+See `references/scientific-loop.md` for the full causal identifiability rules and prompt.
 
-## Reading the counters
-
-The interesting counters are limiters: the percentage of time a hardware unit was the bottleneck.
-
-- **`bandwidth/gpu_read_bandwidth` near the roofline** (above about 75%): memory-bound. Speedups
-  come from moving fewer bytes (quantization, fusion, avoiding re-reads) or from friendlier access
-  patterns (`last_level_cache_limiter`, `mmu_limiter`). Fewer instructions won't help.
-- **`instruction_throughput/instruction_throughput_limiter` high while bandwidth is well below the
-  roofline**: issue-bound. Count what runs per byte loaded: dequantization math, address math,
-  bounds checks, shuffles. `lines` and `inlines` show where the code comes from.
-- **`neural_accelerator/neural_accelerator_utilization` and `_limiter`**: how busy the matrix units
-  (MXU) are. Low utilization in a matmul that is not memory-bound means the MXU is starved by
-  operand preparation.
-- **`occupancy/kernel_occupancy` low with many temp registers**: register pressure limits the
-  number of simdgroups in flight, so latency is not hidden. Spilled bytes in `shaders` and nonzero
-  `l1_read_bandwidth/stack_l1_read_bandwidth` mean private-memory traffic: spills or
-  dynamically indexed private arrays.
-- **`l1_cache/l1_cache_limiter`, `address_generation/address_generation_limiter`**: many small or
-  unaligned loads. Wider, aligned vector loads usually help.
-
-A common pattern for a small-batch quantized matmul: read bandwidth well below the roofline,
-moderate issue and last-level-cache limiters, low MXU utilization and occupancy, and a register
-count high enough to spill (nonzero `stack_l1_read_bandwidth`). Such a kernel is neither memory-
-nor MXU-bound. Look first at the spills and at whether each lane streams contiguous bytes
-(`metal-perf access-pattern` shows what a contiguous tile layout is worth).
+1. **Baseline roofline & trace**: Measure `metal-perf bandwidth --json` once per machine (`peak_gb_s`).
+   Capture a tiny trace with `metal-perf capture`, run batched `metal-perf profile`, inspect
+   `metal-perf shaders`, and run `metal-perf counters <dir> --encoder N --peak-bw <GB/s> --json`.
+2. **Tier 1 (`<100 ms` static screen, zero GPU run)**: Before benchmarking an edit, run
+   `metal-perf shader ... --json`. Reject immediately if `spilled_bytes > 0` (or `temp_registers > 126`),
+   `nax_scratch_bytes` grows over 512 B, or an 8-GPR pair-block cliff drops `resident_tgs_per_core`
+   unless algorithmic bytes drop commensurately. Inspect source `code_loc` and `code_tokens`.
+3. **Tier 2 (Causal counter diagnosis)**: Read `diagnosis.bottleneck`, `omu_dominant_cause`,
+   `aliased`, and `bw_saturated` from `metal-perf counters --json`:
+   - `bw_saturated: true` (`>= 88%` peak BW): compute/tile tweaks cannot help; only fewer bytes or
+     fusing producer-consumer passes lowers the floor.
+   - `aliased: true` (`< 3` APS samples / `< 20 µs` dispatch): ignore noisy APS timeline limiters;
+     use `counters --dispatches` (`compute_kernel`), heatmap hotspots (`_top100.json`), and `shader`.
+   - Register/stack spill (`spilled_bytes > 0` or high `stack` L1 traffic) or high issue/ALU limiters:
+     run `extract` + `lines` + `inlines` and `air` to find live ranges, unrolling, or ALU fallbacks.
+4. **Tier 3 (Thermal-gated LOC-regularized acceptance)**: Run `metal-perf ab run --delta-loc <N> --json`
+   with `--cooldown 20` and thermal gate enabled (`--max-gpu-temp 58`). Runs automatically wait for
+   `AppleSMC` `TVDG` + `IOReport` `GPUPH` cooldown, abort/reject on `GPU_CLTM` throttling, save
+   `telemetry.json` and `summary.json`, and evaluate `J = ms + 0.005 * max(0, delta_loc)` (accepting
+   deletions/cleanups at parity down to `-0.2%`).
+5. **Close only your own sessions**: `metal-perf profile` closes sessions it opened unless `--keep-open`.
+   Never run `gpudebug --terminate all`.
 
 ## Traps that cost hours
 
-- **Profiling is not acceptance.** Counter profiles, serial replay and cold dispatches distort
-  absolute times. Only interleaved, uninstrumented runs prove a speedup.
-- **Thermals and page-in.** The first run after a build or a model load pays page-in and shader
-  compilation. Back-to-back runs heat the chip, and the later variant loses. ABBA order, cooldowns
-  and dropping round 1 handle both.
-- **Some small kernels are bimodal.** Run-to-run spread can reach 1.5×. Compare minimums or medians
-  over many rounds, never single runs.
-- **Metal System Trace inflates CPU–GPU gaps.** Its own overhead appears as idle GPU time. Confirm
-  a suspected CPU stall with a System Trace syscall table (`metal-perf xctrace`) before acting on
-  it.
-- **`metalperftrace` records only CAMetalLayer frame statistics.** It shows nothing for a headless
-  compute process.
-- **Time Profiler on debug builds** measures debug-only work, such as Objective-C runtime
-  verification in binding layers. Profile release binaries.
-- **Check the installed object-tool capability.** On the inspected toolchain, `metal-objdump`
-  cannot print AGX3 instructions. Use DWARF attribution, compiler statistics and AIR for their
-  supported questions; the book scopes the available native instruction forms.
-- **The Metal toolchain can vanish after an Xcode update.** If `xcrun metal-objdump` or `metal` is
-  missing, run `xcodebuild -downloadComponent MetalToolchain`.
+- **`xctrace` GPU Counters on M4/M5** emits only `"RT Unit Active"` for all counter sets; `metalperftrace`
+  tracks only `CAMetalLayer` frame stats (nothing for headless compute). Use `gpudebug` + `metal-perf`.
+- **`AppleSMC` M5 Max `Tm*` keys are `MCPU0/1`**, not DRAM. `metal-perf` uses `TVDG` (GPU max °C),
+  `TVMR`/`TVMX` (DRAM max °C), and `voltage-states9` (`0 Hz` OFF at index 0) / `voltage-states31`.
+- **APS 20 µs Nyquist aliasing**: short kernels (`< 40 µs`) get `< 3` samples per run; treat sparse
+  timeline limiters as diagnostic noise unless backed by `--dispatches` or `shader`.
 
 ## References
 
-Read only what the task needs:
-
-- `references/gpudebug.md`: what `metal-perf profile` fetches, the profile directory layout, the
-  gpudebug tree and its quirks, and manual commands for anything the CLI does not cover.
-- `references/measurement.md`: A/B methodology, per-command-buffer timing, choosing a metric
-  regex, noise sources, and how to report a result.
-- `references/instruction-level.md`: the Metal shader cache, building with line tables, reading
-  `lines`, `inlines` and `air` output, MPP tensor-op lowering, and AIR pitfalls.
-- `references/private-intrinsics.md`: finding, typing and validating `llvm.agx*` intrinsics (MXU tile
-  multiplies, cache-policy loads, masked memory), and reading their lowering in IDA through REA.
-- `references/apple-gpu-notes.md`: which book chapter answers which hardware question (limits,
-  SIMD participation, matrix forms, compilation, counters, acceptance).
-- `references/scientific-loop.md`: causal gradient-descent loop architecture, LOC-regularized acceptance
-  objective, Goodhart/aliasing safeguards, and the canonical autonomous optimization agent prompt.
-- `../../book/src/` (the repository's book): a factual reference for M5 hardware, execution, memory,
-  matrix kernels, compilation, submission, driver and firmware internals and performance acceptance. Read
-  the chapter that matches the question; start from `SUMMARY.md`.
+- `references/scientific-loop.md`: 3-tier causal gradient-descent loop, LOC objective `J`, aliasing &
+  bandwidth masks, and canonical autonomous agent prompt.
+- `references/gpudebug.md`: batched `gpudebug` profile collection, `heatmap/compute` `_top100.json`,
+  profile directory layout, and quirks.
+- `references/measurement.md`: thermal-gated ABBA `ab run` methodology, `AppleSMC`/`IOReport` `PMP0`
+  telemetry, regex rules, and reporting.
+- `references/instruction-level.md`: shader cache `extract`, DWARF `lines`/`inlines`, `air` lowering,
+  and `shader` static metadata inspection.
+- `references/private-intrinsics.md`: finding and inspecting `llvm.agx*` calls and IDA lowering notes.
+- `references/apple-gpu-notes.md`: `book/src/` index (`SUMMARY.md`).

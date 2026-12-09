@@ -6,7 +6,7 @@ They are undocumented and unsupported. Names, signatures and lowering can change
 
 ## Inventory
 
-`metal-perf intrinsics` lists the names spelled out in the intrinsic table inside the versioned `metal-as` (`usr/metal/<version>/bin/air-as`; the `usr/bin` binary is a dispatcher without the table).
+The intrinsic table lives inside versioned `metal-as` (`usr/metal/<version>/bin/air-as`; the `/usr/bin` binary is a dispatcher). Inspect symbol strings directly on that binary and verify emitted instructions in compiled libraries with `metal-perf air`:
 
 | Family | Names | Contents |
 | --- | ---: | --- |
@@ -19,7 +19,7 @@ The family number is not a GPU generation the public API names. Use the runtime 
 
 ## Recovering signatures
 
-The table holds names only. Signatures come from the LLVM verifier inside `metal-as`, which checks every call of a known intrinsic against its definition and reports the first mismatch:
+Signatures come from the LLVM verifier inside `metal-as`, which checks every call of a known intrinsic against its definition and reports the first mismatch:
 
 | Verifier message | Meaning for the probe |
 | --- | --- |
@@ -29,13 +29,7 @@ The table holds names only. Signatures come from the LLVM verifier inside `metal
 | `Attribute after last parameter!` | The definition marks a later parameter `immarg`; the call-site message decides |
 | No message | The signature is complete |
 
-`metal-perf intrinsics --signatures` finds the return type, then each parameter in order, by assembling one probe per candidate type for all pending names at once. A slot that accepts several candidates is overloaded. Because a slot probed before the parameter count is known can accept types that the complete call rejects, every overloaded slot is retried with the other slots fixed; the remaining set prints in braces, or as `any` when it is wide. A final round trip through `metal-objdump` adds `immarg` markers and function attributes.
-
-```sh
-metal-perf intrinsics --pattern '^llvm\.agx3\.' --signatures
-```
-
-On the reference toolchain this solves about 120 of the 169 `agx3` names in about five minutes. The rest need types outside the candidate set (sampler, ray and payload structures), and `metal-as` hangs on the `load.with.emask` and `store.with.emask` names when they are declared without parameters; the tool bisects those out after `--timeout` seconds. Their signatures are visible in Apple's own code instead (below).
+Probe candidate LLVM IR stubs against versioned `air-as` / `xcrun metal-as` and inspect the verified assembly/IR via `xcrun metal-objdump` (and inspect working Apple call sites with `metal-perf air <library>` as described below). On `agx3`, `metal-as` can hang on `load.with.emask` / `store.with.emask` when declared without parameters, so read their signatures directly from Apple's runtime libraries (`libTensorOps.rtlib`).
 
 ### Selected signatures
 
@@ -114,11 +108,10 @@ applegpu-nt -arch applegpu_g17p -platform_version macos 27.0 27.0 -sysroot / lib
 
 ## Finding more
 
-1. List candidate names: `metal-perf intrinsics --pattern <regex>`.
-2. Recover their signatures: `metal-perf intrinsics --pattern <regex> --signatures`.
-3. Look for real call sites in Apple libraries with `metal-perf air <library> --top 200`, and read flag constants and operand preparation from the callers with `--function` and `--dump`.
-4. For semantics the IR cannot show, open the backend library's arm64 slice (`lipo -thin arm64`) in IDA through REA, start from strings next to the operation name, and follow their references into the lowering and encoding functions.
-5. Validate every new intrinsic against a CPU reference with outputs large enough that a wrong result exceeds the tolerance, then measure it with interleaved A/B runs.
+1. Inspect intrinsic symbol strings inside versioned `usr/metal/<version>/bin/air-as` (`strings` with regex `llvm\.agx`), and use `metal-perf shader --arch <arch>` for static AGX3 occupancy and register/spill analysis.
+2. Look for real call sites in Apple libraries with `metal-perf air <library> --top 200`, and read flag constants and operand preparation from the callers with `--function` and `--dump`.
+3. For semantics the IR cannot show, open the backend library's arm64 slice (`lipo -thin arm64`) in IDA through REA, start from strings next to the operation name, and follow their references into the lowering and encoding functions.
+4. Validate every new intrinsic against a CPU reference with outputs large enough that a wrong result exceeds the tolerance, then measure it with interleaved A/B runs.
 
 ## Performance observations
 

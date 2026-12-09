@@ -5,21 +5,17 @@ pub enum Error {
     #[error(transparent)]
     Air(#[from] crate::air::Error),
     #[error(transparent)]
-    Cache(#[from] crate::cache::Error),
+    Bandwidth(#[from] crate::bandwidth::Error),
     #[error(transparent)]
     Capture(#[from] crate::capture::Error),
     #[error(transparent)]
     Dwarf(#[from] crate::dwarf::Error),
     #[error(transparent)]
-    Gpudebug(#[from] crate::gpudebug::Error),
-    #[error(transparent)]
-    Intrinsics(#[from] crate::intrinsics::Error),
-    #[error(transparent)]
-    Probe(#[from] crate::probe::Error),
+    Extract(#[from] crate::extract::Error),
     #[error(transparent)]
     Profile(#[from] crate::profile::Error),
     #[error(transparent)]
-    Telemetry(#[from] crate::telemetry::Error),
+    Shader(#[from] crate::shader::Error),
     #[error(transparent)]
-    Xctrace(#[from] crate::xctrace::Error),
+    Telemetry(#[from] crate::telemetry::Error),
 }

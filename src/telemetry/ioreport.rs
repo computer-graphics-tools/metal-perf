@@ -14,6 +14,7 @@ use crate::telemetry::{
         cf_array_len, cf_data_bytes, cf_describe, cf_dict_entries, cf_dict_get, cf_number_i64, cf_string,
         cf_string_to_string,
     },
+    smc::SmcSnapshot,
 };
 
 const RTLD_LAZY: c_int = 0x1;
@@ -23,8 +24,7 @@ const FORMAT_STATE: u8 = 2;
 const ERROR_SINT64: i64 = i64::MIN;
 const ERROR_RESIDENCY: u64 = 0x8000_0000_0000_0000;
 
-type FnCopyChannelsInGroup =
-    unsafe extern "C" fn(CfStringRef, CfStringRef, u64, *mut CfTypeRef) -> CfMutableDictionaryRef;
+type FnCopyChannelsInGroup = unsafe extern "C" fn(CfStringRef, CfStringRef, u64, u64, u64) -> CfMutableDictionaryRef;
 type FnMergeChannels = unsafe extern "C" fn(CfMutableDictionaryRef, CfDictionaryRef, *mut CfTypeRef) -> c_int;
 type FnCreateSubscription = unsafe extern "C" fn(
     *mut c_void,
@@ -120,14 +120,66 @@ pub struct TelemetryDelta {
     pub gpu_freq_mhz: Option<f64>,
     pub gpu_energy_mj: Option<f64>,
     pub gpu_power_w: Option<f64>,
-    pub dram_energy_mj: Option<f64>,
-    pub dram_power_w: Option<f64>,
-    pub cpu_energy_mj: Option<f64>,
-    pub cpu_power_w: Option<f64>,
-    pub ane_energy_mj: Option<f64>,
-    pub ane_power_w: Option<f64>,
+    pub afr_freq_mhz: Option<f64>,
+    pub pwrctrl_state: Option<String>,
+    pub cltm_throttled: bool,
+    pub pmu_throttle_reason: Option<String>,
+    pub ppm_budget_pct: Option<f64>,
+    pub dram_read_gbs: Option<f64>,
+    pub dram_write_gbs: Option<f64>,
+    pub dram_total_gbs: Option<f64>,
+    pub dram_peak_bucket_gbs: Option<f64>,
+    pub fabric_total_gbs: Option<f64>,
+    pub agx_mem_latency_cycles: Option<f64>,
+    pub gpu_temp_c: Option<f64>,
+    pub dram_temp_c: Option<f64>,
+    pub cpu_temp_c: Option<f64>,
+    pub ane_temp_c: Option<f64>,
+    pub fan_rpm: Vec<f64>,
+    pub system_power_w: Option<f64>,
+    pub soc_power_w: Option<f64>,
+    pub pcpu_power_w: Option<f64>,
+    pub mcpu_power_w: Option<f64>,
+    pub dc_in_power_w: Option<f64>,
     pub p_states: Vec<PStateSample>,
     pub energy_channels: Vec<EnergyChannel>,
+}
+
+impl TelemetryDelta {
+    pub fn with_smc(
+        mut self,
+        smc: SmcSnapshot,
+    ) -> Self {
+        self.gpu_temp_c = smc.gpu_temp_c;
+        self.dram_temp_c = smc.dram_temp_c;
+        self.cpu_temp_c = smc.cpu_temp_c;
+        self.ane_temp_c = smc.ane_temp_c;
+        self.fan_rpm = smc.fan_rpm;
+        self.system_power_w = smc.system_power_w;
+        self.soc_power_w = smc.soc_power_w;
+        self.pcpu_power_w = smc.pcpu_power_w;
+        self.mcpu_power_w = smc.mcpu_power_w;
+        self.dc_in_power_w = smc.dc_in_power_w;
+        self
+    }
+}
+
+pub fn is_ready(
+    telemetry: &TelemetryDelta,
+    max_gpu_temp: Option<f64>,
+) -> bool {
+    telemetry.thermal_state == "Nominal"
+        && telemetry.ioaccel.device_utilization_pct.is_some_and(|u| u <= 25)
+        && telemetry.gpu_active_pct.is_none_or(|a| a <= 25.0)
+        && !telemetry.cltm_throttled
+        && max_gpu_temp.is_none_or(|cap| telemetry.gpu_temp_c.is_none_or(|g| g <= cap))
+}
+
+#[derive(Debug, Clone)]
+pub struct StateEntry {
+    pub name: String,
+    pub residency: u64,
+    pub duty_pct: Option<f64>,
 }
 
 struct IoReportApi {
@@ -154,7 +206,7 @@ impl IoReportApi {
         // SAFETY: Opening a standard system dylib with lazy local symbol resolution.
         let handle = unsafe { dlopen(path.as_ptr(), RTLD_LAZY | RTLD_LOCAL) };
         if handle.is_null() {
-            // SAFETY: `dlerror` returns static/thread-local C error string after failed `dlopen`.
+            // SAFETY: `dlerror` returns a thread-local C error string after failed `dlopen`.
             let err_ptr = unsafe { dlerror() };
             let reason = if err_ptr.is_null() {
                 "unknown dlopen failure".to_owned()
@@ -168,7 +220,7 @@ impl IoReportApi {
             });
         }
 
-        // SAFETY: Signatures match IDA Pro 9.4 decompilation of `/usr/lib/libIOReport.dylib`.
+        // SAFETY: Signatures match `/usr/lib/libIOReport.dylib` ABI including 5-arg `IOReportCopyChannelsInGroup`.
         unsafe {
             Ok(Self {
                 copy_channels_in_group: load_sym(handle, "IOReportCopyChannelsInGroup")?,
@@ -195,6 +247,8 @@ pub struct IoReportSampler {
     api: IoReportApi,
     subscription: CfOwned<u8>,
     channels: CfOwned<u8>,
+    gpu_dvfs_mhz: Vec<f64>,
+    afr_dvfs_mhz: Vec<f64>,
 }
 
 pub struct SampleSnapshot(CfOwned<u8>);
@@ -203,15 +257,18 @@ impl IoReportSampler {
     pub fn open() -> Result<Self, Error> {
         let api = IoReportApi::load()?;
         let mut combined: Option<CfOwned<u8>> = None;
-        for group in ["Energy Model", "GPU Stats"] {
+        for group in ["Energy Model", "GPU Stats", "PMP0"] {
             let group_cf = cf_string(group)?;
-            let mut err: CfTypeRef = std::ptr::null();
-            // SAFETY: At least `group_cf` is non-null per verified IDA check `(a1 | a2) != 0`.
-            let dict = unsafe { (api.copy_channels_in_group)(group_cf.as_ptr(), std::ptr::null(), 0, &raw mut err) };
-            let _err_guard = CfOwned::<u8>::from_raw(err);
+            // SAFETY: 5-argument `IOReportCopyChannelsInGroup(group, subgroup, 0, 0, 0)` ABI.
+            let dict = unsafe { (api.copy_channels_in_group)(group_cf.as_ptr(), std::ptr::null(), 0, 0, 0) };
             let Some(dict_owned) = CfOwned::<u8>::from_raw(dict.cast_const()) else {
                 continue;
             };
+            let has_channels =
+                cf_dict_get(dict_owned.as_ptr(), "IOReportChannels").is_some_and(|arr| cf_array_len(arr) > 0);
+            if !has_channels {
+                continue;
+            }
             match &combined {
                 None => combined = Some(dict_owned),
                 Some(base) => {
@@ -234,7 +291,7 @@ impl IoReportSampler {
         }
         let channels = combined.ok_or_else(|| Error::IoReport {
             call: "IOReportCopyChannelsInGroup",
-            detail: "neither Energy Model nor GPU Stats returned any channels".to_owned(),
+            detail: "none of Energy Model, GPU Stats, or PMP0 returned any channels".to_owned(),
         })?;
 
         let mut sub_channels: CfMutableDictionaryRef = std::ptr::null_mut();
@@ -267,6 +324,8 @@ impl IoReportSampler {
             api,
             subscription,
             channels: subscribed_channels,
+            gpu_dvfs_mhz: query_pmgr_voltage_states("voltage-states9"),
+            afr_dvfs_mhz: query_pmgr_voltage_states("voltage-states31"),
         })
     }
 
@@ -309,7 +368,17 @@ impl IoReportSampler {
 
         let mut energy_channels = Vec::new();
         let mut p_states = Vec::new();
-        let gpu_dvfs_mhz = query_gpu_dvfs_mhz();
+        let mut afr_states = Vec::new();
+        let mut pwrctrl_state = None;
+        let mut cltm_throttled = false;
+        let mut pmu_throttle_reason = None;
+        let mut ppm_budget_pct = None;
+        let mut dram_read_gbs = None;
+        let mut dram_write_gbs = None;
+        let mut dram_total_gbs = None;
+        let mut dram_peak_bucket_gbs = None;
+        let mut fabric_total_gbs = None;
+        let mut agx_mem_latency_cycles = None;
 
         if let Some(array) = cf_dict_get(delta_owned.as_ptr(), "IOReportChannels") {
             let count = cf_array_len(array as CfArrayRef);
@@ -330,8 +399,8 @@ impl IoReportSampler {
                 // SAFETY: Valid channel dictionary.
                 let format = unsafe { (self.api.channel_get_format)(channel_ptr) };
 
-                match (group.as_deref(), format) {
-                    (Some("Energy Model"), FORMAT_SIMPLE) => {
+                match (group.as_deref(), subgroup.as_deref(), name.as_str(), format) {
+                    (Some("Energy Model"), _, "GPU Energy", FORMAT_SIMPLE) => {
                         let mut dummy_unit = 0i64;
                         // SAFETY: Channel verified to have Simple format.
                         let raw = unsafe { (self.api.simple_get_integer_value)(channel_ptr, &raw mut dummy_unit) };
@@ -348,36 +417,40 @@ impl IoReportSampler {
                             });
                         }
                     },
-                    (Some("GPU Stats"), FORMAT_STATE) if name == "GPUPH" => {
-                        // SAFETY: Channel verified to have State format.
-                        let state_count = unsafe { (self.api.state_get_count)(channel_ptr) };
-                        if state_count > 0 {
-                            for state_idx in 0..(state_count as u32) {
-                                // SAFETY: `state_idx < state_count`.
-                                let state_name = unsafe {
-                                    cf_string_to_string((self.api.state_get_name_for_index)(channel_ptr, state_idx))
-                                }
-                                .unwrap_or_else(|| format!("P{state_idx}"));
-                                // SAFETY: `state_idx < state_count`.
-                                let residency = unsafe { (self.api.state_get_residency)(channel_ptr, state_idx) };
-                                if residency == ERROR_RESIDENCY {
-                                    continue;
-                                }
-                                // SAFETY: Duty cycle returns fraction in `0.0..=1.0`, or NAN on error.
-                                let duty = unsafe { (self.api.state_get_duty_cycle)(channel_ptr, state_idx) };
-                                if duty.is_nan() {
-                                    continue;
-                                }
-                                let duty_pct = (duty * 100.0).clamp(0.0, 100.0);
-                                let mhz = resolve_state_mhz(&state_name, &gpu_dvfs_mhz);
-                                p_states.push(PStateSample {
-                                    state: state_name,
-                                    duty_pct,
-                                    residency,
-                                    mhz,
-                                });
-                            }
-                        }
+                    (Some("GPU Stats"), _, "GPUPH", FORMAT_STATE) => {
+                        p_states = to_p_states(&self.read_channel_states(channel_ptr), &self.gpu_dvfs_mhz);
+                    },
+                    (Some("GPU Stats"), _, "AFRSTATE", FORMAT_STATE) => {
+                        afr_states = to_p_states(&self.read_channel_states(channel_ptr), &self.afr_dvfs_mhz);
+                    },
+                    (Some("GPU Stats"), _, "PWRCTRL", FORMAT_STATE) => {
+                        pwrctrl_state = highest_duty_state(&self.read_channel_states(channel_ptr));
+                    },
+                    (Some("GPU Stats"), _, "GPU_CLTM", FORMAT_STATE) => {
+                        cltm_throttled = is_cltm_throttled(&self.read_channel_states(channel_ptr));
+                    },
+                    (Some("GPU Stats"), _, "PMU_RC", FORMAT_STATE) => {
+                        pmu_throttle_reason = summarize_pmu_throttle(&self.read_channel_states(channel_ptr));
+                    },
+                    (Some("GPU Stats"), _, "GPU_PPM", FORMAT_STATE) => {
+                        ppm_budget_pct = summarize_ppm_budget(&self.read_channel_states(channel_ptr));
+                    },
+                    (Some("PMP0"), Some("DCS BW"), "AMCC RD", FORMAT_STATE) => {
+                        dram_read_gbs = summarize_bw_buckets(&self.read_channel_states(channel_ptr)).0;
+                    },
+                    (Some("PMP0"), Some("DCS BW"), "AMCC WR", FORMAT_STATE) => {
+                        dram_write_gbs = summarize_bw_buckets(&self.read_channel_states(channel_ptr)).0;
+                    },
+                    (Some("PMP0"), Some("DCS BW"), "AMCC RD+WR", FORMAT_STATE) => {
+                        let (mean, peak) = summarize_bw_buckets(&self.read_channel_states(channel_ptr));
+                        dram_total_gbs = mean;
+                        dram_peak_bucket_gbs = peak;
+                    },
+                    (Some("PMP0"), Some("AFR BW"), "AMCC RD+WR", FORMAT_STATE) => {
+                        fabric_total_gbs = summarize_bw_buckets(&self.read_channel_states(channel_ptr)).0;
+                    },
+                    (Some("PMP0"), Some("AGX"), "Mem Latency", FORMAT_STATE) => {
+                        agx_mem_latency_cycles = summarize_mem_latency(&self.read_channel_states(channel_ptr));
                     },
                     _ => {},
                 }
@@ -385,32 +458,9 @@ impl IoReportSampler {
         }
 
         let (gpu_active_pct, gpu_freq_mhz) = summarize_p_states(&p_states);
-        // Unprivileged processes receive real `"GPU Energy"` (nJ) while per-cluster PMU/PMP `"Energy Model"`
-        // channels (`MCPU*`, `DRAM0`, `ANE0`) read exact 0 unless privileged; only surface non-GPU rails when active.
-        let gpu_energy_mj = sum_matching_energy(&energy_channels, |name| {
-            name == "GPU Energy" || (name.starts_with("GPU") && !name.contains("SRAM"))
-        });
-        let non_gpu_active = energy_channels
-            .iter()
-            .any(|ch| ch.channel != "GPU Energy" && !ch.channel.starts_with("GPU") && ch.raw_value > 0);
-        let dram_energy_mj = if non_gpu_active {
-            sum_matching_energy(&energy_channels, |name| name.to_ascii_lowercase().starts_with("dram"))
-        } else {
-            None
-        };
-        let cpu_energy_mj = if non_gpu_active {
-            sum_matching_energy(&energy_channels, |name| {
-                let lower = name.to_ascii_lowercase();
-                lower == "cpu energy" || lower.contains("ecpu") || lower.contains("pcpu")
-            })
-        } else {
-            None
-        };
-        let ane_energy_mj = if non_gpu_active {
-            sum_matching_energy(&energy_channels, |name| name.to_ascii_lowercase().contains("ane"))
-        } else {
-            None
-        };
+        let (_, afr_freq_mhz) = summarize_p_states(&afr_states);
+        let gpu_energy_mj = energy_channels.iter().find(|ch| ch.channel == "GPU Energy").map(|ch| ch.energy_mj);
+        let gpu_power_w = gpu_energy_mj.map(|mj| (mj * 1e-3) / elapsed_s);
 
         Ok(TelemetryDelta {
             duration_ms,
@@ -419,16 +469,62 @@ impl IoReportSampler {
             gpu_active_pct,
             gpu_freq_mhz,
             gpu_energy_mj,
-            gpu_power_w: gpu_energy_mj.map(|mj| (mj * 1e-3) / elapsed_s),
-            dram_energy_mj,
-            dram_power_w: dram_energy_mj.map(|mj| (mj * 1e-3) / elapsed_s),
-            cpu_energy_mj,
-            cpu_power_w: cpu_energy_mj.map(|mj| (mj * 1e-3) / elapsed_s),
-            ane_energy_mj,
-            ane_power_w: ane_energy_mj.map(|mj| (mj * 1e-3) / elapsed_s),
+            gpu_power_w,
+            afr_freq_mhz,
+            pwrctrl_state,
+            cltm_throttled,
+            pmu_throttle_reason,
+            ppm_budget_pct,
+            dram_read_gbs,
+            dram_write_gbs,
+            dram_total_gbs,
+            dram_peak_bucket_gbs,
+            fabric_total_gbs,
+            agx_mem_latency_cycles,
+            gpu_temp_c: None,
+            dram_temp_c: None,
+            cpu_temp_c: None,
+            ane_temp_c: None,
+            fan_rpm: Vec::new(),
+            system_power_w: None,
+            soc_power_w: None,
+            pcpu_power_w: None,
+            mcpu_power_w: None,
+            dc_in_power_w: None,
             p_states,
             energy_channels,
         })
+    }
+
+    fn read_channel_states(
+        &self,
+        channel_ptr: CfDictionaryRef,
+    ) -> Vec<StateEntry> {
+        // SAFETY: Caller verified `channel_ptr` has `FORMAT_STATE`.
+        let state_count = unsafe { (self.api.state_get_count)(channel_ptr) };
+        if state_count <= 0 {
+            return Vec::new();
+        }
+        let mut entries = Vec::with_capacity(state_count as usize);
+        for state_idx in 0..(state_count as u32) {
+            // SAFETY: `state_idx < state_count`.
+            let name = unsafe { cf_string_to_string((self.api.state_get_name_for_index)(channel_ptr, state_idx)) }
+                .unwrap_or_else(|| format!("P{state_idx}"));
+            // SAFETY: `state_idx < state_count`.
+            let residency = unsafe { (self.api.state_get_residency)(channel_ptr, state_idx) };
+            if residency == ERROR_RESIDENCY {
+                continue;
+            }
+            // SAFETY: Duty cycle returns fraction in `0.0..=1.0`, or NaN when residency sum is 0.
+            let duty = unsafe { (self.api.state_get_duty_cycle)(channel_ptr, state_idx) };
+            let duty_pct = (!duty.is_nan()).then_some((duty * 100.0).clamp(0.0, 100.0));
+            entries.push(StateEntry {
+                name,
+                residency,
+                duty_pct,
+            });
+        }
+        entries
     }
 }
 
@@ -499,8 +595,8 @@ pub fn query_ioaccel_stats() -> Result<IoAcceleratorStats, Error> {
     Ok(stats)
 }
 
-pub fn query_gpu_dvfs_mhz() -> Vec<f64> {
-    // SAFETY: Locate `AppleARMIODevice` named `"pmgr"` and parse `voltage-states9` `(freq_hz: u32, mv: u32)` pairs.
+pub fn query_pmgr_voltage_states(key: &str) -> Vec<f64> {
+    // SAFETY: Locate `AppleARMIODevice` named `"pmgr"` and parse `(freq_hz: u32, mv: u32)` pairs.
     unsafe {
         let matching = IOServiceMatching(c"AppleARMIODevice".as_ptr());
         if matching.is_null() {
@@ -510,7 +606,7 @@ pub fn query_gpu_dvfs_mhz() -> Vec<f64> {
         if IOServiceGetMatchingServices(0, matching.cast_const(), &raw mut iterator) != 0 {
             return Vec::new();
         }
-        let Ok(key) = cf_string("voltage-states9") else {
+        let Ok(cf_key) = cf_string(key) else {
             IOObjectRelease(iterator);
             return Vec::new();
         };
@@ -524,7 +620,7 @@ pub fn query_gpu_dvfs_mhz() -> Vec<f64> {
             let got_name = IORegistryEntryGetName(service, name_buf.as_mut_ptr()) == 0;
             let is_pmgr = got_name && CStr::from_ptr(name_buf.as_ptr()).to_str() == Ok("pmgr");
             if is_pmgr {
-                let raw = IORegistryEntryCreateCFProperty(service, key.as_ptr(), std::ptr::null(), 0);
+                let raw = IORegistryEntryCreateCFProperty(service, cf_key.as_ptr(), std::ptr::null(), 0);
                 if let Some(owned) = CfOwned::<u8>::from_raw(raw)
                     && let Some(bytes) = cf_data_bytes(owned.as_ptr())
                 {
@@ -561,46 +657,14 @@ pub fn resolve_state_mhz(
     if matches!(upper.as_str(), "OFF" | "IDLE" | "DOWN") {
         return None;
     }
-    if let Some(rest) = upper.strip_prefix('P')
-        && let Ok(index) = rest.parse::<usize>()
-        && let Some(&mhz) = dvfs_mhz.get(index)
-        && mhz > 0.0
-    {
-        return Some(mhz);
-    }
-    None
-}
-
-pub fn query_metal_plugin_name() -> Option<String> {
-    // SAFETY: Query `IOAccelerator` `MetalPluginName` string from IORegistry.
-    unsafe {
-        let matching = IOServiceMatching(c"IOAccelerator".as_ptr());
-        if matching.is_null() {
-            return None;
-        }
-        let mut iterator = 0u32;
-        if IOServiceGetMatchingServices(0, matching.cast_const(), &raw mut iterator) != 0 {
-            return None;
-        }
-        let key = cf_string("MetalPluginName").ok()?;
-        let mut out = None;
-        loop {
-            let service = IOIteratorNext(iterator);
-            if service == 0 {
-                break;
-            }
-            let raw = IORegistryEntryCreateCFProperty(service, key.as_ptr(), std::ptr::null(), 0);
-            IOObjectRelease(service);
-            if let Some(owned) = CfOwned::<u8>::from_raw(raw)
-                && let Some(name) = cf_string_to_string(owned.as_ptr())
-            {
-                out = Some(name);
-                break;
-            }
-        }
-        IOObjectRelease(iterator);
-        out
-    }
+    let rest = upper.strip_prefix('P')?;
+    let index = rest.parse::<usize>().ok()?;
+    let slot = if dvfs_mhz.first().copied() == Some(0.0) {
+        index
+    } else {
+        index.checked_sub(1)?
+    };
+    dvfs_mhz.get(slot).copied().filter(|&mhz| mhz > 0.0)
 }
 
 pub fn query_thermal_state() -> String {
@@ -702,41 +766,162 @@ pub fn summarize_p_states(states: &[PStateSample]) -> (Option<f64>, Option<f64>)
     (Some(computed_active), mean_mhz)
 }
 
-fn sum_matching_energy<F: Fn(&str) -> bool>(
-    channels: &[EnergyChannel],
-    predicate: F,
-) -> Option<f64> {
-    let mut found = false;
-    let mut total = 0.0;
-    for ch in channels {
-        if predicate(&ch.channel) {
-            found = true;
-            total += ch.energy_mj;
+fn to_p_states(
+    entries: &[StateEntry],
+    dvfs_mhz: &[f64],
+) -> Vec<PStateSample> {
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let duty_pct = entry.duty_pct?;
+            Some(PStateSample {
+                state: entry.name.clone(),
+                duty_pct,
+                residency: entry.residency,
+                mhz: resolve_state_mhz(&entry.name, dvfs_mhz),
+            })
+        })
+        .collect()
+}
+
+fn highest_duty_state(entries: &[StateEntry]) -> Option<String> {
+    entries
+        .iter()
+        .filter_map(|entry| entry.duty_pct.filter(|&duty| duty > 0.0).map(|duty| (duty, &entry.name)))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, name)| name.clone())
+}
+
+pub fn is_cltm_throttled(entries: &[StateEntry]) -> bool {
+    entries
+        .iter()
+        .any(|entry| !matches!(entry.name.trim(), "OFF" | "NO_CLTM") && entry.duty_pct.is_some_and(|duty| duty > 1.0))
+}
+
+pub fn summarize_pmu_throttle(entries: &[StateEntry]) -> Option<String> {
+    entries
+        .iter()
+        .filter(|entry| entry.name.trim() != "NONE")
+        .filter_map(|entry| entry.duty_pct.filter(|&duty| duty > 1.0).map(|duty| (duty, &entry.name)))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, name)| name.clone())
+}
+
+pub fn summarize_ppm_budget(entries: &[StateEntry]) -> Option<f64> {
+    let mut weighted_sum = 0.0;
+    let mut total_duty = 0.0;
+    for entry in entries {
+        let Some(duty) = entry.duty_pct else {
+            continue;
+        };
+        let Some(midpoint) = parse_ppm_bucket_midpoint(&entry.name) else {
+            continue;
+        };
+        weighted_sum += midpoint * duty;
+        total_duty += duty;
+    }
+    (total_duty > 0.0).then_some(weighted_sum / total_duty)
+}
+
+fn parse_ppm_bucket_midpoint(name: &str) -> Option<f64> {
+    let trimmed = name.trim().strip_suffix('%')?;
+    if let Some((lo, hi)) = trimmed.split_once('-') {
+        let lo_val = lo.trim().parse::<f64>().ok()?;
+        let hi_val = hi.trim().parse::<f64>().ok()?;
+        return Some((lo_val + hi_val) / 2.0);
+    }
+    trimmed.trim().parse::<f64>().ok()
+}
+
+pub fn summarize_bw_buckets(entries: &[StateEntry]) -> (Option<f64>, Option<f64>) {
+    let mut total_residency = 0u64;
+    let mut weighted_sum = 0.0;
+    let mut peak_gbs = 0.0f64;
+
+    for (idx, entry) in entries.iter().enumerate() {
+        let Some(upper) = parse_suffix_f64(&entry.name, "GB/s") else {
+            continue;
+        };
+        total_residency += entry.residency;
+        // Bucket 0 (`32GB/s`) absorbs idle `[0..32]` time; attribute active bandwidth to bins `i >= 1`.
+        if idx >= 1 {
+            weighted_sum += (upper - 16.0) * (entry.residency as f64);
+            if entry.residency > 0 {
+                peak_gbs = peak_gbs.max(upper);
+            }
         }
     }
-    found.then_some(total)
+
+    if total_residency == 0 {
+        return (None, None);
+    }
+    (Some(weighted_sum / total_residency as f64), Some(peak_gbs))
+}
+
+pub fn summarize_mem_latency(entries: &[StateEntry]) -> Option<f64> {
+    let mut total_residency = 0u64;
+    let mut weighted_sum = 0.0;
+    for entry in entries {
+        let Some(upper) = parse_suffix_f64(&entry.name, "Cyc") else {
+            continue;
+        };
+        total_residency += entry.residency;
+        weighted_sum += (upper - 32.0) * (entry.residency as f64);
+    }
+    (total_residency > 0).then_some(weighted_sum / total_residency as f64)
+}
+
+fn parse_suffix_f64(
+    text: &str,
+    suffix: &str,
+) -> Option<f64> {
+    let trimmed = text.trim();
+    if trimmed.len() <= suffix.len() {
+        return None;
+    }
+    let split = trimmed.len() - suffix.len();
+    if !trimmed[split..].eq_ignore_ascii_case(suffix) {
+        return None;
+    }
+    trimmed[..split].trim().parse::<f64>().ok()
 }
 
 #[cfg(test)]
 mod tests {
     use crate::telemetry::ioreport::{
-        PStateSample, decode_voltage_states_mhz, parse_state_mhz, resolve_state_mhz, scale_to_mj, summarize_p_states,
+        PStateSample, StateEntry, decode_voltage_states_mhz, is_cltm_throttled, parse_state_mhz, resolve_state_mhz,
+        scale_to_mj, summarize_bw_buckets, summarize_mem_latency, summarize_p_states, summarize_pmu_throttle,
+        summarize_ppm_budget,
     };
 
     #[test]
-    fn decodes_pmgr_voltage_states9_and_resolves_p_states() {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.extend_from_slice(&125u32.to_le_bytes());
-        bytes.extend_from_slice(&338_000_000u32.to_le_bytes());
-        bytes.extend_from_slice(&775u32.to_le_bytes());
-        bytes.extend_from_slice(&1_620_000_000u32.to_le_bytes());
-        bytes.extend_from_slice(&1055u32.to_le_bytes());
-        let table = decode_voltage_states_mhz(&bytes);
-        assert_eq!(table.len(), 3);
-        assert_eq!(resolve_state_mhz("OFF", &table), None);
-        assert!((resolve_state_mhz("P1", &table).unwrap_or_default() - 338.0).abs() < 1e-6);
-        assert!((resolve_state_mhz("P2", &table).unwrap_or_default() - 1620.0).abs() < 1e-6);
+    fn decodes_pmgr_voltage_states_for_gpuph_and_afrstate() {
+        let mut gp_bytes = Vec::new();
+        gp_bytes.extend_from_slice(&0u32.to_le_bytes());
+        gp_bytes.extend_from_slice(&125u32.to_le_bytes());
+        gp_bytes.extend_from_slice(&338_000_000u32.to_le_bytes());
+        gp_bytes.extend_from_slice(&775u32.to_le_bytes());
+        gp_bytes.extend_from_slice(&1_620_000_000u32.to_le_bytes());
+        gp_bytes.extend_from_slice(&1055u32.to_le_bytes());
+        let gp_table = decode_voltage_states_mhz(&gp_bytes);
+        assert_eq!(gp_table.len(), 3);
+        assert_eq!(resolve_state_mhz("OFF", &gp_table), None);
+        assert_eq!(resolve_state_mhz("P0", &gp_table), None);
+        assert!((resolve_state_mhz("P1", &gp_table).unwrap_or_default() - 338.0).abs() < 1e-6);
+        assert!((resolve_state_mhz("P2", &gp_table).unwrap_or_default() - 1620.0).abs() < 1e-6);
+
+        let mut afr_bytes = Vec::new();
+        afr_bytes.extend_from_slice(&338_000_000u32.to_le_bytes());
+        afr_bytes.extend_from_slice(&600u32.to_le_bytes());
+        afr_bytes.extend_from_slice(&486_000_000u32.to_le_bytes());
+        afr_bytes.extend_from_slice(&635u32.to_le_bytes());
+        afr_bytes.extend_from_slice(&1_620_000_000u32.to_le_bytes());
+        afr_bytes.extend_from_slice(&1045u32.to_le_bytes());
+        let afr_table = decode_voltage_states_mhz(&afr_bytes);
+        assert_eq!(resolve_state_mhz("OFF", &afr_table), None);
+        assert!((resolve_state_mhz("P1", &afr_table).unwrap_or_default() - 338.0).abs() < 1e-6);
+        assert!((resolve_state_mhz("P2", &afr_table).unwrap_or_default() - 486.0).abs() < 1e-6);
+        assert!((resolve_state_mhz("P3", &afr_table).unwrap_or_default() - 1620.0).abs() < 1e-6);
     }
 
     #[test]
@@ -772,5 +957,133 @@ mod tests {
         let (active, freq) = summarize_p_states(&states);
         assert!((active.unwrap_or_default() - 40.0).abs() < 1e-6);
         assert!((freq.unwrap_or_default() - 1250.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn computes_pmp0_bw_buckets_and_idle_bin_exclusion() {
+        let active_entries = [
+            StateEntry {
+                name: "  32GB/s".to_owned(),
+                residency: 500,
+                duty_pct: Some(50.0),
+            },
+            StateEntry {
+                name: "  64GB/s".to_owned(),
+                residency: 300,
+                duty_pct: Some(30.0),
+            },
+            StateEntry {
+                name: " 576GB/s".to_owned(),
+                residency: 200,
+                duty_pct: Some(20.0),
+            },
+        ];
+        let (mean, peak) = summarize_bw_buckets(&active_entries);
+        assert!((mean.unwrap() - 126.4).abs() < 1e-6);
+        assert!((peak.unwrap() - 576.0).abs() < 1e-6);
+
+        let idle_only = [
+            StateEntry {
+                name: "  32GB/s".to_owned(),
+                residency: 1000,
+                duty_pct: Some(100.0),
+            },
+            StateEntry {
+                name: " 576GB/s".to_owned(),
+                residency: 0,
+                duty_pct: Some(0.0),
+            },
+        ];
+        let (idle_mean, idle_peak) = summarize_bw_buckets(&idle_only);
+        assert_eq!(idle_mean, Some(0.0));
+        assert_eq!(idle_peak, Some(0.0));
+    }
+
+    #[test]
+    fn computes_agx_mem_latency_midpoint_weighted_average() {
+        let entries = [
+            StateEntry {
+                name: "  64Cyc".to_owned(),
+                residency: 0,
+                duty_pct: Some(0.0),
+            },
+            StateEntry {
+                name: " 128Cyc".to_owned(),
+                residency: 100,
+                duty_pct: Some(50.0),
+            },
+            StateEntry {
+                name: " 192Cyc".to_owned(),
+                residency: 100,
+                duty_pct: Some(50.0),
+            },
+        ];
+        let lat = summarize_mem_latency(&entries).unwrap();
+        assert!((lat - 128.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn detects_cltm_throttling_pmu_rc_and_ppm_budget() {
+        let no_cltm = [
+            StateEntry {
+                name: "NO_CLTM".to_owned(),
+                residency: 995,
+                duty_pct: Some(99.5),
+            },
+            StateEntry {
+                name: "P3".to_owned(),
+                residency: 5,
+                duty_pct: Some(0.5),
+            },
+        ];
+        assert!(!is_cltm_throttled(&no_cltm));
+
+        let throttled = [
+            StateEntry {
+                name: "NO_CLTM".to_owned(),
+                residency: 900,
+                duty_pct: Some(90.0),
+            },
+            StateEntry {
+                name: "P4".to_owned(),
+                residency: 100,
+                duty_pct: Some(10.0),
+            },
+        ];
+        assert!(is_cltm_throttled(&throttled));
+
+        let pmu = [
+            StateEntry {
+                name: "NONE".to_owned(),
+                residency: 800,
+                duty_pct: Some(80.0),
+            },
+            StateEntry {
+                name: "GPU0_TH".to_owned(),
+                residency: 200,
+                duty_pct: Some(20.0),
+            },
+        ];
+        assert_eq!(summarize_pmu_throttle(&pmu).as_deref(), Some("GPU0_TH"));
+
+        let ppm = [
+            StateEntry {
+                name: "0-9%".to_owned(),
+                residency: 200,
+                duty_pct: Some(20.0),
+            },
+            StateEntry {
+                name: "90-99%".to_owned(),
+                residency: 600,
+                duty_pct: Some(60.0),
+            },
+            StateEntry {
+                name: "100%".to_owned(),
+                residency: 200,
+                duty_pct: Some(20.0),
+            },
+        ];
+        let budget = summarize_ppm_budget(&ppm).unwrap();
+        assert!((budget - 77.6).abs() < 1e-6);
     }
 }

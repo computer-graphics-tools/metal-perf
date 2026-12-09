@@ -6,9 +6,11 @@ Use uninstrumented timing to establish the cost, then a bounded capture to locat
 
 | Question | Instrument | Output / scope |
 | --- | --- | --- |
-| How fast can this layout stream? | `metal-perf bandwidth`, `access-pattern` | Matching empirical control |
-| Which shaders account for recorded time? | `metal-perf capture`, `profile`, `shaders` | Shader timeline attribution; API dispatch counts require the command tree |
-| What resource pressure accompanies the cost? | `metal-perf counters` | Counter samples in the selected interval |
+| How fast can this hardware stream? | `metal-perf bandwidth` | Empirical memory-bandwidth roofline |
+| What registers, spills, and occupancy does this kernel compile to? | `metal-perf shader` | Static `<100 ms` M5 AGX3 cliff & FlatBuffer metadata (`0x40003` or `metal-tt`) |
+| Is the GPU cool and idle before benchmarking? | `metal-perf telemetry status`, `telemetry run` | Unprivileged `AppleSMC` + `IOReport` `PMP0` & `GPU Stats` deltas |
+| Which shaders account for recorded time? | `metal-perf capture`, `profile`, `shaders` | Shader timeline attribution and AGX3 occupancy tiers |
+| What resource pressure accompanies the cost? | `metal-perf counters` | Counter samples, OMU causes, aliasing guard, and heatmap top-100 hotspots |
 | Where does generated code come from? | `extract`, `lines`, `inlines` | Compiled bytes and debug attribution |
 | What does an MPP call request? | `metal-perf air` | AIR functions and intrinsic calls |
 | Does the CPU leave gaps? | Metal System Trace plus application feedback | System/process timeline, with observer overhead |
@@ -47,11 +49,11 @@ Save traces in an owned external experiment directory and stop only the capture 
 
 ```sh
 metal-perf profile <trace.gputrace> --out <absolute profile directory>
-metal-perf shaders <profile directory>
-metal-perf counters <profile directory> --encoder <index> --group 'kernel=<pattern>'
+metal-perf shaders <profile directory> [--json]
+metal-perf counters <profile directory> --encoder <index> --peak-bw <GB/s> [--group 'kernel=<pattern>'] [--dispatches] [--json]
 ```
 
-The wrapper profiles serially at high GPU state in one debugger session with `profile run --embed`, closes it, and reads the result from a second session with `profile load`: the session that ran the profile exposes only the memory counter groups, while a session that loads the embedded profile exposes all of them (occupancy, limiters, Neural Accelerator). It closes the second session unless asked to keep it open.
+The wrapper profiles serially at high GPU state in one batched `gpudebug` session with `profile run --embed`, closes it, and reads the result from a second session with `profile load`: the session that ran the profile exposes only the memory counter groups, while a session that loads the embedded profile exposes all of them (occupancy, limiters, Neural Accelerator, and `heatmap/compute` top-100 hotspots). Batched `list` and `info` queries run 16–24× faster per node than separate invocations, while `fetch` runs once per invocation because `gpudebug` drops concurrent fetches. The wrapper closes the second session unless `--keep-open` is passed.
 
 For a manual session, start with `list`, reuse the returned session ID with `-s`, and follow advertised `go`, `info` and `fetch` actions. Use non-interactive `-c` commands, JSON where available, and an explicit output directory.
 

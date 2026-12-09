@@ -1,122 +1,101 @@
 # metal-perf
 
-Command-line instruments for Apple GPU (Metal) compute performance work: measure the bandwidth
-ceiling, capture and profile GPU traces without opening Xcode, attribute compiled GPU code to source
-lines, read the AIR intrinsics a kernel lowers to, and decide changes with interleaved A/B runs.
+Command-line instruments for Apple GPU (Metal) compute optimization loops: measure memory
+bandwidth, analyze static AGX3 register/occupancy cliffs and code size in under 100 ms before
+running on GPU, gate benchmarks with unprivileged AppleSMC thermal/power/Fan and IOReport
+`PMP0` + `GPU Stats` telemetry, batch-profile `.gputrace` files with causal M5 bottleneck diagnosis,
+attribute compiled GPU binaries and AIR calls, and accept changes with thermal-gated
+LOC-regularized interleaved A/B runs.
 
 It wraps Xcode 27's command-line GPU tools (`gpucapture`, `gpudebug`) and the Metal toolchain
-(`metal-objdump`), and parses the formats they produce: `gpudebug` JSON, GPU Mach-O binaries with
-DWARF, AIR bitcode archives and `xctrace` exports. Every subcommand prints plain text.
+(`metal-tt`, `metal-objdump`), and parses AppleSMC, IOReport (`PMP0`, `GPU Stats`, `Energy Model`),
+`gpudebug` JSON/heatmaps, FlatBuffer `__GPU_METADATA`, GPU Mach-O DWARF binaries, and AIR bitcode.
+Every subcommand supports structured `--json` output for agents alongside human-readable text.
 
 ## Install
 
 ```sh
-cargo install --git https://github.com/computer-graphics-tools/metal-perf --locked
+cargo install --path . --locked
 ```
 
 Requirements:
 
 - macOS on Apple silicon.
-- Xcode 27 or later for `capture` and `profile`: `gpucapture` and `gpudebug` ship with it.
-- The Metal toolchain for `air`. Install it with
-  `xcodebuild -downloadComponent MetalToolchain` if `xcrun metal-objdump` is missing.
+- Xcode 27 or later for `capture`, `profile`, `shaders`, and `counters` (`gpucapture` and `gpudebug`).
+- The Metal toolchain for `shader` (`.metal` / offline `--arch`) and `air` (`xcrun metal-tt`,
+  `xcrun metal-objdump`). Install with `xcodebuild -downloadComponent MetalToolchain` if missing.
 
 ## Workflow
 
 ```mermaid
 flowchart LR
-    B[bandwidth] -->|roofline| S
-    C[capture] -->|.gputrace| P[profile]
+    B[bandwidth] -->|roofline| C[capture]
+    S0[shader --json] -->|regs, spills, AGX3 cliff| T[telemetry status --wait-cool]
+    T -->|cool & nominal| AB[ab run --delta-loc]
+    C -->|.gputrace| P[profile]
     P -->|profile directory| S[shaders]
     S -->|hot kernels| K[counters]
     S -->|hot kernels| E[extract]
     E -->|GPU Mach-O| L[lines / inlines]
     A[air] -->|intrinsics| L
-    K --> AB[ab run]
+    K --> AB
     L --> AB
 ```
 
-1. **Know the ceiling.** `metal-perf bandwidth` measures peak read and copy bandwidth. A
-   memory-bound kernel is judged against this number, not against the datasheet.
-2. **Capture a small, representative run.**
-   `metal-perf capture --out run.gputrace -- ./my-benchmark --iterations 2` launches the command
-   with Metal capture enabled and records every command buffer until it exits.
-3. **Replay and profile it.** `metal-perf profile run.gputrace --out prof` replays the trace with
-   `gpudebug`, runs the profiler (serial execution, high GPU performance state), embeds the result in
-   the trace, reloads it in a fresh session (only a loaded profile exposes every counter group) and
-   fetches shader timelines, every counter group, and compiler statistics for the costliest shaders.
-4. **Find where the time goes.** `metal-perf shaders prof` prints GPU time per shader for each
-   encoder, with temp registers and spilled bytes from the compiler statistics.
-5. **Find why.** `metal-perf counters prof --encoder 1 --group gemm=Gemm --group attention=Attention`
-   averages the timeline counters (limiters, bandwidth, occupancy, cache, neural accelerator) over
-   the merged shader timeline intervals of each group, or `metal-perf counters prof --dispatches` prints
-   per-dispatch `compute_kernel` counters captured from `performance/commands/dispN`.
-6. **Check sudoless telemetry & raw counter catalog.** `metal-perf telemetry status [--json]` checks
-   `NSProcessInfo.thermalState`, `IOAccelerator` utilization, `IOReport` `GPUPH` P-state MHz (`pmgr`
-   `voltage-states9`), and `"GPU Energy"` (`nJ` -> W) before benchmarking; `metal-perf telemetry run -- <cmd>`
-   brackets any workload; `metal-perf telemetry catalog [--filter <regex>]` lists available counter
-   definitions.
-7. **Attribute compiled code.** Pipelines compiled with
-   `-gline-tables-only` carry DWARF. `metal-perf extract --name MyKernel --require-debug --out bin`
-   pulls their GPU binaries out of the Metal shader cache. `metal-perf lines bin/X.bin` then gives
-   code bytes per source line, and `metal-perf inlines bin/X.bin` gives exclusive code bytes per
-   inlined function.
-7. **See what the compiler lowers to.** `metal-perf air lib.metallib --function MyKernel --depth 2`
-   prints the call tree and `air.*` intrinsic counts. It also reads the AIR archives that implement
-   Metal Performance Primitives:
-
-   ```sh
-   metal-perf air /System/Library/Frameworks/MetalPerformancePrimitives.framework/Versions/A/Resources/libTensorOps.rtlib \
-     --member cooperative_dv_i8_dv_i4_i32_v2 --function 'cooperative_dv_i8_dv_i4_i32_v2$' --depth 3
-   ```
-
-   Callees defined in other archive members are pulled in through the archive symbol table. The
-   counts include private `llvm.agx*` calls, and the toolchain runtime libraries in
-   `usr/metal/<version>/lib/applegpu-nt/` (packed bitcode modules) are read directly.
-   `metal-perf intrinsics --pattern '^llvm\.agx3\.' --signatures` lists those private intrinsics
-   and recovers their signatures from the LLVM verifier in `metal-as`; see the book chapter
-   "Private AGX intrinsics".
-8. **Decide with interleaved runs.**
-   `metal-perf ab run --variant base='./old --bench' --variant new='./new --bench' --metric 'gpu_ms=(\S+)' --out ab`
-   alternates the order every round (ABBA), idles before every run so clocks and temperature
-   recover, drops the warm-up round, and reports per-round medians, tails and paired ratios against
-   the first variant. Re-analyze the logs later with `metal-perf ab report`.
-
-Three more instruments:
-
-- `metal-perf idle-gap` times the first command buffer after idle periods against back-to-back ones,
-  for a kernel with large private (thread-local) storage. Back-to-back benchmarks miss the extra GPU
-  time after 200 ms of idle and the host time to regrow the private-memory pool after about 1 s.
-- `metal-perf access-pattern` compares two orders of reading the same weight-like matrix: row per
-  lane, as a fragment cursor reads a row-major matrix, against contiguous 32-row blocks. It shows
-  what a weight repack is worth on this GPU before anyone writes it.
-- `metal-perf xctrace export.xml --filter process~my-app --min duration=500000 --group-by call --sum duration,cputime`
-  aggregates any table exported with
-  `xctrace export --input X.trace --xpath '/trace-toc/run/data/table[@schema="syscall"]'`. Use it
-  to check CPU-side gaps between command buffers with a System Trace.
+1. **Know the ceiling.** `metal-perf bandwidth [--json]` measures peak read and copy bandwidth across
+   4-pass vector/indexed streaming probes. Memory-bound kernels are judged against this measured
+   ceiling, not datasheet numbers.
+2. **Screen shader edits before touching the GPU (<100 ms).**
+   `metal-perf shader <file.metal|.metallib> --function <fn> --threads-per-tg <N> --grid-tgs <G> --json`
+   measures stripped code LOC/tokens, compiles in-process with `MTLPipelineOption` compiler stats
+   (`0x40003`) or offline via `xcrun metal-tt -arch <arch>` (`__GPU_METADATA,__compute` FlatBuffer),
+   and evaluates the exact AGX3 M5 occupancy cliff table (`96` max SG/core, `208 KiB` GPR budget in
+   8-GPR pair-blocks, `32 KiB` threadgroup memory, `126` GPR spill threshold, `>512 B` NAX scratch).
+3. **Check unprivileged thermal & bandwidth readiness.**
+   `metal-perf telemetry status --wait-cool --max-gpu-temp 58 --json` polls `AppleSMC` (`TVDG` GPU
+   max °C, `TVMR`/`TVMX` DRAM max °C, `F0Ac`/`F1Ac` fan RPM, `PHPS`/`PPSC`/`PPMC`/`PSTR`/`PDTR` W),
+   `IOReport` `PMP0` (`DCS BW`, `AFR BW`, `AGX Mem Latency`) and `GPU Stats` (`GPUPH`, `GPU_CLTM`,
+   `PWRCTRL`, `PMU_RC`, `GPU_PPM`), `IOAccelerator` utilization, and `NSProcessInfo.thermalState`.
+   `metal-perf telemetry run [--json] -- <cmd>` brackets any run with full SMC + IOReport deltas
+   and preserves child exit status.
+4. **Capture and batch-profile a trace.**
+   `metal-perf capture --out run.gputrace -- ./my-benchmark --iterations 2` records a bounded
+   `.gputrace`, then `metal-perf profile run.gputrace --out prof` replays serially at high state via
+   batched `gpudebug` invocations (`profile run --embed`, then reload in a fresh session for all
+   counter groups, compiler stats, per-dispatch `compute_kernel` counters, and `heatmap/compute`
+   top-100 hotspot maps).
+5. **Diagnose where time goes and why.** `metal-perf shaders prof [--json]` lists encoder GPU times
+   alongside registers, spills, and AGX3 occupancy tiers. `metal-perf counters prof --encoder 1 --peak-bw <GB/s> [--group g=regex] [--dispatches] [--json]`
+   aligns APS counter streams with encoder shader spans, flags `<3`-sample (`<40 µs`) aliasing,
+   masks bandwidth-saturated (`>=88%` peak read BW) kernels, identifies OMU dominant causes
+   (`register_pressure`, `l1_cache_pressure`, `memory_request_stalls`), and prints per-encoder
+   causal classifications plus heatmap hotspots.
+6. **Attribute compiled code and AIR lowering.**
+   - `metal-perf extract --name MyKernel --require-debug --out bin` extracts debug GPU Mach-O slices
+     from the Metal shader cache.
+   - `metal-perf lines bin/X.bin [--mode layout] [--range 0xA:0xB] [--json]` and
+     `metal-perf inlines bin/X.bin [--json]` attribute code bytes to source lines and inlined functions.
+   - `metal-perf air <file.metallib|air|rtlib> --function MyKernel --depth 2 [--json]` dumps AIR call
+     trees and `air.*` / `llvm.agx*` call counts.
+7. **Accept changes with thermal-gated LOC-regularized A/B runs.**
+   `metal-perf ab run --delta-loc <N> --lambda-ms 0.005 --variant base='./old' --variant new='./new' --metric 'gpu_ms=(\S+)' --out ab [--json]`
+   waits for cool thermal/idle conditions before every run, records `telemetry.json` and
+   `summary.json`, automatically rejects if `GPU_CLTM` throttles, and evaluates the LOC-regularized
+   objective `J = ms + lambda * max(0, delta_loc)` (rewarding negative-LOC parity within `-0.2%`).
+   Re-analyze saved directories later with `metal-perf ab report`.
 
 ## Reading the numbers
 
-- The profiler's shader intervals and its counter samples use different clocks. `counters` aligns
-  each encoder's intervals to the encoder's start as a heuristic. Short intervals can include samples
-  from neighbouring work; each counter value reports its sample coverage. Each cell shows
-  `mean (samples)`; the unit column preserves
-  the capture metadata. A missing unit is reported as `unavailable`.
-- One API dispatch can have multiple shader timeline intervals. `shaders` merges intervals less
-  than 50 ns apart as a heuristic. Its `merged intervals`, `intervals=N` and `mean interval` values
-  describe that merged timeline, not API dispatch or shader invocation counts. Read API dispatches
-  from the captured command tree and preserve the profiler's invocation count separately.
-- Profiling runs are for attribution, not acceptance. Accept a speedup only from uninstrumented,
-  interleaved runs: `ab run`.
-- Code bytes from `lines` and `inlines` measure code size, not time. AGX instructions vary in
-  length.
+- `profile` and `counters` timings are diagnostic replays (`serial`, `high` state), never acceptance
+  benchmarks. Decide changes only with uninstrumented interleaved `ab run` under matching cool thermals.
+- APS timeline counters sample roughly every `20 µs`. Kernels shorter than `~40–60 µs` (`<3` samples)
+  are flagged `aliased`; inspect `counters --dispatches` (`compute_kernel`) and static `shader` stats instead.
+- `lines` and `inlines` report compiled code bytes, not execution time.
 
 ## Book
 
 `book/` is a technical reference for Apple GPU compute, prioritizing M5: execution and memory,
-compilation, matrix kernels, synchronization, profiling and measured optimization. It distinguishes
-public contracts, build-scoped observations and unknowns. Build it with
-[mdBook](https://rust-lang.github.io/mdBook/):
+compilation, matrix kernels, synchronization, profiling and measured optimization. Build it with:
 
 ```sh
 mdbook build book

@@ -22,18 +22,12 @@ Best to worst:
 
 ## The protocol `metal-perf ab run` implements
 
-- **Alternating order (ABBA).** Round 1 runs A then B, round 2 runs B then A. A variant that always
-  runs second would run hotter.
-- **Cooldown before every run** (`--cooldown`, default 20 s). Apple GPUs and CPUs boost and then
-  throttle. Idle time brings them back to a comparable state.
-- **Discard warm-up rounds** (`--discard`, default 1). The first run pays page-in of weights,
-  shader compilation and pipeline caches.
-- **Per-round summaries.** For each run: the median of all samples, plus a tail quantile (p10 when
-  lower is better, p90 when higher is better). The tail shows the fast mode of a bimodal
-  distribution.
-- **Paired ratios.** Each variant is divided by the baseline in the same round, then the geometric
-  mean is taken. Pairing cancels slow drifts. Also report the best-run ratio: minimum against
-  minimum.
+- **Unprivileged thermal & idle pre-gate.** Before running each iteration (unless `--no-telemetry-gate`), `ab run` waits until `AppleSMC` (`TVDG` GPU max <= `--max-gpu-temp`, default `58 °C`), `NSProcessInfo.thermalState == Nominal`, and `IOReport` `GPUPH` active residency `<= 25%` are satisfied, then samples `AppleSMC` + `IOReport` (`PMP0` `DCS BW`/`AGX Mem Latency`, `GPUPH`, `"GPU Energy"`, `GPU_CLTM`) per run into `telemetry.json`.
+- **Alternating order (ABBA).** Round 1 runs A then B, round 2 runs B then A.
+- **Cooldown before every run** (`--cooldown`, default 20 s).
+- **Discard warm-up rounds** (`--discard`, default 1).
+- **LOC-regularized objective & CLTM auto-invalidator.** Evaluates `J = ms + lambda * max(0, delta_loc)` (`--delta-loc`, `--lambda-ms` default `0.005`, `--min-gain-pct` default `1.0`) in `summary.json`, rejects automatically if any run hits `GPU_CLTM` throttling, and keeps clean deletions (`delta_loc < 0`) down to `-0.2%` parity.
+- **Per-round summaries & paired ratios.** Median, tail (`p10`/`p90`), geomean paired ratio, per-round ratios, best-run ratio, and `--json` structured report (`metal-perf ab report`).
 
 Run at least 4 rounds. Ratios within about ±2% with inconsistent per-round signs are noise. When
 small kernels are bimodal, use 8 or more rounds and compare best runs or p10.
