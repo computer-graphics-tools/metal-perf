@@ -19,5 +19,7 @@ pub enum Error {
     #[error(transparent)]
     Profile(#[from] crate::profile::Error),
     #[error(transparent)]
+    Telemetry(#[from] crate::telemetry::Error),
+    #[error(transparent)]
     Xctrace(#[from] crate::xctrace::Error),
 }

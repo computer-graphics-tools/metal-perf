@@ -28,6 +28,7 @@ macOS 27.2.1 (26B131), December 2026.
    | `timeline_encoders.json` | encoder name, begin, end, duration | encoder time, continuous from 0 |
    | `timeline_shaders.json` | shaders on the timeline | |
    | `shaders.json` | shaders sorted by cost, with producer-reported invocation counts | |
+   | `dispatch_counters.json` | per-dispatch `compute_kernel` counters from `performance/commands/dispN/counters/compute_kernel` for the `--top` costliest dispatches (`metal-perf counters --dispatches`) | per-dispatch (relative only for scaled GEMM instruction counts) |
    | `shader__compN.json` | `{name, intervals: [{begin_ns, end_ns}]}` | separate, with gaps between command buffers |
    | `compiler_statistics.json` | `info compN --all` for the `--top` costliest shaders: instructions, ALU, FP16/FP32/INT16/INT32, device loads and stores, temp and uniform registers, spilled bytes, threadgroup memory | |
    | `counters/<group>__<counter>.json` | `{name, unit, average, samples: [{t, v}]}`, about every 20 µs | encoder time |

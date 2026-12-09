@@ -2,9 +2,12 @@ use std::path::PathBuf;
 
 use clap::Args;
 use regex::Regex;
+use serde_json::Value;
 
-use super::{Error, profile_directory::ProfileDirectory, shader_group::ShaderGroup};
-use crate::text::truncate;
+use crate::{
+    profile::{Error, profile_directory::ProfileDirectory, shader_group::ShaderGroup},
+    text::truncate,
+};
 
 const COLUMN_WIDTH: usize = 18;
 
@@ -16,8 +19,11 @@ pub struct CountersArgs {
     #[arg(long, default_value_t = 0)]
     encoder: usize,
     /// Column of shader timeline intervals as label=regex over shader names; repeat for more columns
-    #[arg(long = "group", required = true)]
+    #[arg(long = "group", required_unless_present = "dispatches")]
     groups: Vec<ShaderGroup>,
+    /// Print per-dispatch compute_kernel counters from dispatch_counters.json instead of timeline averages
+    #[arg(long)]
+    dispatches: bool,
     /// Regex over group/counter names [default: every fetched counter]
     #[arg(long)]
     counters: Option<Regex>,
@@ -26,6 +32,11 @@ pub struct CountersArgs {
 impl CountersArgs {
     pub fn run(&self) -> Result<(), Error> {
         let profile = ProfileDirectory::load(&self.directory)?;
+        if self.dispatches {
+            let dispatches = profile.dispatch_counters()?;
+            print!("{}", format_dispatch_counters(&dispatches, self.counters.as_ref()));
+            return Ok(());
+        }
         let no_encoder = || Error::NoEncoder {
             index: self.encoder,
             count: profile.encoder_count(),
@@ -79,5 +90,76 @@ impl CountersArgs {
             println!("{name:width$} {unit:unit_width$}{values}");
         }
         Ok(())
+    }
+}
+
+fn format_dispatch_counters(
+    data: &Value,
+    filter: Option<&Regex>,
+) -> String {
+    let mut out = String::from(
+        "note: per-dispatch compute_kernel counters from gpudebug; GEMM instruction counts can be scaled (compare relatively)\n",
+    );
+    for entry in data.as_array().into_iter().flatten() {
+        let dispatch = entry["dispatch"].as_str().unwrap_or("unknown");
+        let summary_parts: Vec<String> = entry["summary"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| match &item["value"] {
+                Value::String(s) => Some(s.trim_matches('"').to_owned()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            })
+            .collect();
+        out.push_str(&format!("\n=== {dispatch}: {} ===\n", summary_parts.join(" | ")));
+        for row in entry["counters"]["children"].as_array().into_iter().flatten() {
+            let name = row["name"].as_str().unwrap_or("");
+            if filter.is_some_and(|re| !re.is_match(name)) {
+                continue;
+            }
+            let vals: Vec<String> = row["values"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| match &item["value"] {
+                    Value::String(s) => Some(s.trim_matches('"').to_owned()),
+                    Value::Number(n) => Some(n.to_string()),
+                    Value::Bool(b) => Some(b.to_string()),
+                    _ => None,
+                })
+                .collect();
+            out.push_str(&format!("  {name}: {}\n", vals.join(" | ")));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use regex::Regex;
+    use serde_json::json;
+
+    use crate::profile::counters_args::format_dispatch_counters;
+
+    #[test]
+    fn formats_and_filters_dispatch_counters() {
+        let payload = json!([
+            {
+                "dispatch": "disp0",
+                "summary": [{"value": "\"gemm_kernel\""}, {"value": 12.5}],
+                "counters": {
+                    "children": [
+                        {"name": "kernel_invocations", "values": [{"value": 1024}]},
+                        {"name": "alu_instructions", "values": [{"value": 4096}]}
+                    ]
+                }
+            }
+        ]);
+        let filter = Regex::new("invocations").ok();
+        let text = format_dispatch_counters(&payload, filter.as_ref());
+        assert!(text.contains("=== disp0: gemm_kernel | 12.5 ==="));
+        assert!(text.contains("kernel_invocations: 1024"));
+        assert!(!text.contains("alu_instructions"));
     }
 }

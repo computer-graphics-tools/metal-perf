@@ -29,14 +29,16 @@ Retain runs that violate the policy and mark them invalid with the reason. Do no
 
 | Reading | What it can describe | What it cannot establish |
 | --- | --- | --- |
-| Nominal DVFS table | Available operating-point labels | Instantaneous measured frequency |
-| Interval-average frequency | Averages over the tool's sampling definition | Constant clocks throughout a short dispatch |
-| GPU active ratio | Activity under the producer's definition | ALU/MXU utilization or occupancy |
-| Modeled GPU power | Tool-provided energy estimate over an interval | Calibrated physical power |
-| Missing / unsupported energy channel | Unavailable information | Zero consumption |
+| Nominal DVFS table | Available operating-point labels (`pmgr` `voltage-states9`) | Instantaneous measured frequency |
+| Interval-average frequency | Duty-cycle weighted mean across `IOReport` `GPU Stats` `GPUPH` (`P1`..`P13`) | Constant clocks throughout a short dispatch |
+| GPU active ratio | Fraction of time outside `OFF`/`IDLE`/`DOWN` in `GPUPH` | ALU/MXU utilization or occupancy |
+| Modeled GPU power | `IOReport` `"Energy Model"` `"GPU Energy"` (`nJ` delta / wall seconds) | Calibrated physical board power |
+| Missing / unsupported energy channel | Per-cluster PMU rails (`DRAM0`, `MCPU*`, `ANE0`) return `0` unprivileged (`n/a`) | Zero consumption |
 | Temperature average | Selected sensors at a moment or interval | Full-chip temperature or absence of throttling |
 
-Collect optional telemetry outside acceptance timing unless its observer effect has been characterized. Per-second system telemetry cannot attribute a microsecond shader bottleneck.
+`metal-perf telemetry status [--sample-ms 250] [--json]` verifies `thermalState == Nominal`, `IOAccelerator` `Device Utilization % <= 25`, and `GPUPH` active residency `<= 25%` before A/B benchmarking without root or private entitlements. `metal-perf telemetry run [--json] -- <cmd...>` brackets any benchmark command with `IOReportCreateSamples` / `IOReportCreateSamplesDelta`, and `metal-perf telemetry catalog [--filter <regex>]` enumerates the active counter definitions (`GPURawCounter.framework` when entitled, or shipped `GPUCounterGraph.plist` + `AGXMetalPerfCountersExternal.plist` offline with an explicit `live_grc_error` diagnostic).
+
+Collect optional telemetry outside acceptance timing unless its observer effect has been characterized. Per-second system telemetry cannot attribute a microsecond shader bottleneck; see [Counter architecture internals](counter-architecture.md).
 
 ## Profiling performance state
 

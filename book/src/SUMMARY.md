@@ -27,6 +27,7 @@
 
 - [Profiling compute kernels](profiling.md)
 - [GPU metric reference](gpu-metrics.md)
+- [Counter architecture internals](counter-architecture.md)
 - [Run conditions](telemetry.md)
 - [Performance comparison](autotuning.md)
 

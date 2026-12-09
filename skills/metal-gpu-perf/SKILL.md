@@ -28,13 +28,16 @@ output: read it before retrying.
 
 | Question | Command |
 | --- | --- |
-| What is the memory ceiling of this GPU? | `metal-perf bandwidth` |
+| `What is the memory ceiling of this GPU?` | `metal-perf bandwidth` |
+| `Is the GPU cool and idle before benchmarking?` | `metal-perf telemetry status [--json]` |
+| `How much GPU energy, power, and clock did a run use?` | `metal-perf telemetry run [--json] -- <command>` |
+| `Which hardware and derived counters exist on this GPU?` | `metal-perf telemetry catalog [--filter <regex>]` |
 | Is a different weight layout worth writing? | `metal-perf access-pattern --rows R --row-bytes B` |
 | What does the first command after idle cost? | `metal-perf idle-gap --private-bytes N` |
 | Record a GPU trace of a run | `metal-perf capture --out run.gputrace -- <command>` |
 | Profile the trace and fetch everything | `metal-perf profile run.gputrace --out prof` |
 | Which shaders take the time, and their registers and spills? | `metal-perf shaders prof` |
-| What limits a kernel: bandwidth, issue, cache, MXU, occupancy? | `metal-perf counters prof --encoder N --group label=regex ...` |
+| `What limits a kernel: bandwidth, issue, cache, MXU, occupancy?` | `metal-perf counters prof --encoder N --group label=regex ...` (or `--dispatches` for per-dispatch `compute_kernel` counts) |
 | Which source lines produce the most code? | `metal-perf extract ...` then `metal-perf lines X.bin` |
 | Which inlined functions produce the most code? | `metal-perf inlines X.bin` |
 | Which `air.*` intrinsics does a kernel or an MPP op lower to? | `metal-perf air <metallib or rtlib> --function regex --depth N` |
@@ -134,6 +137,8 @@ Read only what the task needs:
   multiplies, cache-policy loads, masked memory), and reading their lowering in IDA through REA.
 - `references/apple-gpu-notes.md`: which book chapter answers which hardware question (limits,
   SIMD participation, matrix forms, compilation, counters, acceptance).
+- `references/scientific-loop.md`: causal gradient-descent loop architecture, LOC-regularized acceptance
+  objective, Goodhart/aliasing safeguards, and the canonical autonomous optimization agent prompt.
 - `../../book/src/` (the repository's book): a factual reference for M5 hardware, execution, memory,
   matrix kernels, compilation, submission, driver and firmware internals and performance acceptance. Read
   the chapter that matches the question; start from `SUMMARY.md`.

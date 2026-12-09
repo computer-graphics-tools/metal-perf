@@ -33,4 +33,17 @@ Use the installed SDK and manuals for the build being measured. A current web pa
 | `MTLTensor.h` | Tensor representations, usage and availability |
 | Installed `gpucapture`, `gpudebug`, `metalperftrace` manuals and help | Actual supported syntax |
 
-The implementation reference uses macOS 27.0 SDK build 26A425, Metal toolchain 27.1.266.1 and compiler 32023.921.6. API availability, storage representation, accepted operand type, native arithmetic and throughput are separate properties; each needs its own evidence.
+## Open-source hardware research & optimization literature
+
+| Repository / Paper | Relevance |
+| --- | --- |
+| [`BaseRT` (`arXiv:2607.19438`) / `basecompute/baseRT`](https://github.com/basecompute/baseRT) | M5 Neural Accelerator / Metal 4 `matmul2d` & TensorOps characterization |
+| [`ml-explore/mlx`](https://github.com/ml-explore/mlx) | Production Metal GEMM/quantized kernels & Metal 4 Neural Accelerator paths |
+| [`ggml-org/llama.cpp`](https://github.com/ggml-org/llama.cpp) | Metal quantized GEMV/GEMM kernels and simdgroup matrix fallbacks |
+| [`dougallj/applegpu`](https://github.com/dougallj/applegpu) & Asahi Linux Mesa `agx` | Apple GPU ISA, register allocation, and uniform/shader execution semantics |
+| [`philipturner/metal-benchmarks`](https://github.com/philipturner/metal-benchmarks) | Apple Silicon memory bandwidth, ALU/matrix ceilings, and occupancy studies |
+| [`tmc/gputrace`](https://github.com/tmc/gputrace) & [`bearcove/gputrace-rs`](https://github.com/bearcove/gputrace-rs) | `.gputrace` capture structure and APS counter extraction tooling |
+| [`vladkens/macmon`](https://github.com/vladkens/macmon) & [`zeus-apple-silicon`](https://ml.energy/zeus/) | Sudoless `IOReport` Energy Model, `GPUPH`, and `pmgr` `voltage-states9` DVFS telemetry |
+| [`karpathy/autoresearch`](https://github.com/karpathy/autoresearch), `KernelBench`, `AlphaEvolve`, `Kevin-32B` | Autonomous performance loops: LOC simplicity criterion, thought-masking failed trajectories, multi-turn causal refinement, Goodhart mitigation |
+
+The implementation reference uses macOS 27.0 SDK build 26A425, Metal toolchain 27.1.266.1 and compiler 32023.921.6 (`counter-architecture.md` verified on macOS 27.2.1 build `26B131`, Xcode 27.2). API availability, storage representation, accepted operand type, native arithmetic and throughput are separate properties; each needs its own evidence.

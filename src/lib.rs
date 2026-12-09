@@ -17,6 +17,7 @@ mod intrinsics;
 mod probe;
 mod profile;
 mod statistics;
+mod telemetry;
 mod text;
 mod xctrace;
 

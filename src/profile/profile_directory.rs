@@ -110,6 +110,14 @@ impl ProfileDirectory {
         counters.sort_by(|left, right| left.0.cmp(&right.0));
         Ok(counters)
     }
+
+    pub fn dispatch_counters(&self) -> Result<Value, Error> {
+        let path = self.path.join("dispatch_counters.json");
+        if !path.exists() {
+            return Err(Error::NoDispatchCounters(self.path.clone()));
+        }
+        read_json(&path)
+    }
 }
 
 fn split_at_largest_gaps(

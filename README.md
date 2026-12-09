@@ -49,8 +49,14 @@ flowchart LR
    encoder, with temp registers and spilled bytes from the compiler statistics.
 5. **Find why.** `metal-perf counters prof --encoder 1 --group gemm=Gemm --group attention=Attention`
    averages the timeline counters (limiters, bandwidth, occupancy, cache, neural accelerator) over
-   the merged shader timeline intervals of each group.
-6. **Attribute compiled code.** Pipelines compiled with
+   the merged shader timeline intervals of each group, or `metal-perf counters prof --dispatches` prints
+   per-dispatch `compute_kernel` counters captured from `performance/commands/dispN`.
+6. **Check sudoless telemetry & raw counter catalog.** `metal-perf telemetry status [--json]` checks
+   `NSProcessInfo.thermalState`, `IOAccelerator` utilization, `IOReport` `GPUPH` P-state MHz (`pmgr`
+   `voltage-states9`), and `"GPU Energy"` (`nJ` -> W) before benchmarking; `metal-perf telemetry run -- <cmd>`
+   brackets any workload; `metal-perf telemetry catalog [--filter <regex>]` lists available counter
+   definitions.
+7. **Attribute compiled code.** Pipelines compiled with
    `-gline-tables-only` carry DWARF. `metal-perf extract --name MyKernel --require-debug --out bin`
    pulls their GPU binaries out of the Metal shader cache. `metal-perf lines bin/X.bin` then gives
    code bytes per source line, and `metal-perf inlines bin/X.bin` gives exclusive code bytes per

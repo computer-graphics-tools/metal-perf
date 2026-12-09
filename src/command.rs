@@ -11,6 +11,7 @@ use crate::{
     intrinsics::IntrinsicsArgs,
     probe::{AccessPatternArgs, BandwidthArgs, IdleGapArgs},
     profile::{CountersArgs, ShadersArgs},
+    telemetry::TelemetryCommand,
     xctrace::XctraceArgs,
 };
 
@@ -61,6 +62,9 @@ pub enum Command {
     Ab(AbCommand),
     /// Filter, group and sum an `xctrace export` table
     Xctrace(XctraceArgs),
+    /// Sample Apple Silicon GPU thermal/power/P-state telemetry and enumerate GPURawCounter catalog
+    #[command(subcommand)]
+    Telemetry(TelemetryCommand),
 }
 
 impl Command {
@@ -80,6 +84,7 @@ impl Command {
             Self::Intrinsics(arguments) => arguments.run()?,
             Self::Ab(command) => command.run()?,
             Self::Xctrace(arguments) => arguments.run()?,
+            Self::Telemetry(command) => command.run()?,
         }
         Ok(())
     }

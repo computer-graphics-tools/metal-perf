@@ -14,8 +14,9 @@ The following values describe the M5 Max reference configuration. API-visible li
 | Maximum threadgroup memory | 32,768 bytes | Static plus dynamic allocation must fit the device and pipeline contracts |
 | Device maximum threadgroup dimensions | 1024 × 1024 × 1024 | These are per-axis limits; also obey the pipeline's total-thread limit |
 | Recommended working set | Approximately 107.5 GiB | A resource-management recommendation, not a cache size |
-| Public counter sets | Timestamp | Additional profiling counters are exposed through Xcode's tools |
-| Counter sampling | Stage boundary supported; dispatch, draw, tile and blit boundaries unsupported | Do not infer per-dispatch sampling from stage-boundary support |
+| Public counter sets | Timestamp | Additional profiling counters are exposed through Xcode's tools; [`AGXG17XFamilyDevice`](counter-architecture.md) enforces `type == 1` (`AGXTimestampCounterHeap`) |
+| Counter sampling | Stage boundary supported; dispatch, draw, tile and blit boundaries unsupported | Confirmed in IDA Pro (`supportsCounterSampling:` returns `a3 == 0`); do not infer per-dispatch sampling |
+| GPU P-states (`pmgr` / `GPUPH`) | 13 active performance states (`P1` 338 MHz to `P13` 1,620 MHz) | Read directly via `voltage-states9` + `IOReport` `GPUPH`; thermal/power throttling shifts residency |
 | GPU timestamp frequency | 24 MHz | Approximately 41.7 ns per tick; resolution does not imply measurement accuracy |
 
 The device exposes a maximum; the compiled pipeline can impose a lower one. Read `threadExecutionWidth`, `maxTotalThreadsPerThreadgroup` and `staticThreadgroupMemoryLength` for each pipeline.

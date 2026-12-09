@@ -21,6 +21,8 @@ pub enum Error {
     },
     #[error("{0} holds no shader__*.json timelines; run `metal-perf profile` first")]
     NoShaders(PathBuf),
+    #[error("{0} holds no dispatch_counters.json; re-run `metal-perf profile` to collect per-dispatch counters")]
+    NoDispatchCounters(PathBuf),
     #[error("encoder {index} does not exist; the profile has {count}")]
     NoEncoder {
         index: usize,

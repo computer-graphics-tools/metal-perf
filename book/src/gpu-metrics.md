@@ -19,7 +19,7 @@ Arithmetic units execute scalar/vector operations; GPU Neural Accelerators execu
 
 Apple documents [utilization and limiters](https://developer.apple.com/documentation/xcode/reducing-shader-bottlenecks) and [bandwidth](https://developer.apple.com/documentation/xcode/measuring-the-gpus-use-of-memory-bandwidth). Counters overlap: do not add ALU, memory and accelerator percentages to get 100%.
 
-`metal-perf counters` preserves each counter's captured unit and reports every group cell as `mean (samples)`. Counters in the same capture can have different sample counts. Missing units are reported as `unavailable`; do not infer percent, bytes or time from a label alone. `GiB / Second` and decimal GB/s are different units.
+`metal-perf counters` preserves each counter's captured unit and reports every group cell as `mean (samples)`. Counters in the same capture can have different sample counts. Missing units are reported as `unavailable`; do not infer percent, bytes or time from a label alone. `GiB / Second` and decimal GB/s are different units. Because APS hardware timeline sampling runs at approximately 20 µs intervals, kernels shorter than ~40–60 µs (`< 3` samples per dispatch) suffer heavy sampling aliasing—treat isolated `< 3`-sample limiters as inconclusive unless confirmed by `metal-perf counters --dispatches` (`performance/commands/dispN/counters/compute_kernel`). See [Counter architecture internals](counter-architecture.md) for the driver, `GPURawCounter`, and `GTShaderProfiler` pipeline.
 
 ## Timing and source attribution
 

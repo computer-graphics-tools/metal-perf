@@ -126,6 +126,28 @@ impl ProfileArgs {
                 }
             }
         }
+        let commands = session.list(&["performance", "commands"])?;
+        let mut dispatch_counters = Vec::new();
+        for row in commands["children"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row["name"].as_str().is_some_and(|name| name.starts_with("disp")))
+            .take(self.top)
+        {
+            let Some(name) = row["name"].as_str() else {
+                continue;
+            };
+            if let Ok(counters) = session.list(&["performance", "commands", name, "counters", "compute_kernel"]) {
+                dispatch_counters.push(json!({
+                    "dispatch": name,
+                    "summary": row["values"],
+                    "counters": counters,
+                }));
+            }
+        }
+        write_json(&self.out.join("dispatch_counters.json"), &Value::Array(dispatch_counters))?;
+
         eprintln!("wrote {}", self.out.display());
         Ok(())
     }
