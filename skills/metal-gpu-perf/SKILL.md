@@ -27,7 +27,8 @@ both through a strict three-tier evidence loop in `metal-perf` (`--json` on ever
 | Why is an encoder/kernel slow (limiters, OMU cause, aliasing, BW mask)? | `metal-perf counters prof --encoder N --peak-bw <GB/s> [--group k=regex] [--dispatches] [--json]` |
 | Which source lines / inlined functions emit the most GPU bytes? | `metal-perf extract ...` then `metal-perf lines X.bin [--json]` & `inlines X.bin [--json]` |
 | Which `air.*` / `llvm.agx*` intrinsics does a kernel lower to? | `metal-perf air <metallib\|rtlib> --function regex --depth N [--json]` |
-| Does change B beat A under thermal gating & LOC regularization? | `metal-perf ab run --delta-loc <N> --lambda-ms 0.005 --variant a=... --variant b=... --metric regex --out dir [--json]` |
+| Does change B beat A under cool thermal gating, energy (`mJ`), & LOC regularization? | `metal-perf ab run --delta-loc <N> --lambda-pct 0.15 --variant a=... --variant b=... --metric regex --out dir [--json]` |
+| Does change B hold up on a hot sustained thermal plateau (steady-state `ms` & `mJ`)? | `metal-perf ab soak --soak-seconds 90 --rounds 6 --delta-loc <N> --variant a=... --variant b=... --metric regex --out dir [--json]` |
 
 ## Three-tier optimization loop
 
@@ -48,12 +49,16 @@ See `references/scientific-loop.md` for the full causal identifiability rules an
      use `counters --dispatches` (`compute_kernel`), heatmap hotspots (`_top100.json`), and `shader`.
    - Register/stack spill (`spilled_bytes > 0` or high `stack` L1 traffic) or high issue/ALU limiters:
      run `extract` + `lines` + `inlines` and `air` to find live ranges, unrolling, or ALU fallbacks.
-4. **Tier 3 (Thermal-gated LOC-regularized acceptance)**: Run `metal-perf ab run --delta-loc <N> --json`
-   with `--cooldown 20` and thermal gate enabled (`--max-gpu-temp 58`). Runs automatically wait for
-   `AppleSMC` `TVDG` + `IOReport` `GPUPH` cooldown, abort/reject on `GPU_CLTM` throttling, save
-   `telemetry.json` and `summary.json`, and evaluate `J = ms + 0.005 * max(0, delta_loc)` (accepting
-   deletions/cleanups at parity down to `-0.2%`).
-5. **Close only your own sessions**: `metal-perf profile` closes sessions it opened unless `--keep-open`.
+4. **Tier 3 (Thermal-gated LOC-regularized acceptance + periodic hot soak)**: Run
+   `metal-perf ab run --delta-loc <N> --json` with `--cooldown 40 --max-gpu-temp 68.5` (or calibrated
+   host ceiling). Runs automatically hold an IOKit sleep assertion, wait for `AppleSMC` `TVDG` +
+   `IOReport` `GPUPH`/`PMP0` idle cooldown, reject on `GPU_CLTM` throttling, save `telemetry.json`
+   and `summary.json` (with paired GPU energy `mJ` ratios), and evaluate scale-invariant
+   `net_gain_pct = gain_pct - lambda_pct * max(0, delta_loc) / 100` (default `lambda_pct = 0.15`,
+   accepting deletions/cleanups at parity down to `-0.2%`). Periodically run `metal-perf ab soak`
+   to verify sustained hot-plateau latency, frequency, power, and `mJ`.
+5. **Bounded profiling & cleanup**: `metal-perf profile` enforces `--timeout` (default `300 s`) per
+   trace and auto-terminates only sessions it opened (including on timeout/error) unless `--keep-open`.
    Never run `gpudebug --terminate all`.
 
 ## Traps that cost hours

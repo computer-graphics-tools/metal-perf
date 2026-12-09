@@ -77,12 +77,14 @@ flowchart LR
      `metal-perf inlines bin/X.bin [--json]` attribute code bytes to source lines and inlined functions.
    - `metal-perf air <file.metallib|air|rtlib> --function MyKernel --depth 2 [--json]` dumps AIR call
      trees and `air.*` / `llvm.agx*` call counts.
-7. **Accept changes with thermal-gated LOC-regularized A/B runs.**
-   `metal-perf ab run --delta-loc <N> --lambda-ms 0.005 --variant base='./old' --variant new='./new' --metric 'gpu_ms=(\S+)' --out ab [--json]`
-   waits for cool thermal/idle conditions before every run, records `telemetry.json` and
-   `summary.json`, automatically rejects if `GPU_CLTM` throttles, and evaluates the LOC-regularized
-   objective `J = ms + lambda * max(0, delta_loc)` (rewarding negative-LOC parity within `-0.2%`).
-   Re-analyze saved directories later with `metal-perf ab report`.
+7. **Accept changes with thermal-gated LOC-regularized A/B and hot thermal soak runs.**
+   `metal-perf ab run --delta-loc <N> --lambda-pct 0.15 --variant base='./old' --variant new='./new' --metric 'gpu_ms=(\S+)' --out ab [--json]`
+   acquires an IOKit sleep assertion, waits for cool idle conditions before every run, records
+   `telemetry.json` and `summary.json` (including paired GPU energy `mJ` ratios), rejects on
+   `GPU_CLTM` throttling, and evaluates the scale-invariant LOC-regularized gain
+   (`net_gain_pct = gain_pct - lambda_pct * max(0, delta_loc) / 100`, rewarding negative-LOC parity
+   within `-0.2%`). For sustained hot-GPU throughput and energy under thermal equilibrium, run
+   `metal-perf ab soak`. Re-analyze saved directories later with `metal-perf ab report`.
 
 ## Reading the numbers
 

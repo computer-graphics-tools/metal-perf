@@ -43,6 +43,8 @@ pub enum Error {
     SessionFailed(String),
     #[error("profiling did not complete: {0}")]
     ProfileFailed(String),
+    #[error("GPU profiler lock is busy (close other gpudebug/Xcode profiling sessions; check `gpudebug -l`): {0}")]
+    ProfilerLocked(String),
     #[error("timed out waiting for {0}; raise --timeout")]
     Timeout(&'static str),
     #[error("`{command}` returned {found} JSON documents, expected {expected}: {output}")]
@@ -127,46 +129,46 @@ pub struct ProfileArgs {
     /// Leave the session this command creates open
     #[arg(long)]
     keep_open: bool,
-    /// Seconds to wait for the replayer and the profiler
-    #[arg(long, default_value_t = 1800)]
+    /// Seconds to wait for the replayer, profiler, and counter queries
+    #[arg(long, default_value_t = 300)]
     timeout: u64,
 }
 
 impl ProfileArgs {
     pub fn run(&self) -> Result<(), Error> {
         let deadline = Instant::now() + Duration::from_secs(self.timeout);
-        let (session, owned) = match (&self.session, &self.trace) {
+        let session = match (&self.session, &self.trace) {
             (Some(id), _) => {
-                let session = Session::attach(id.clone());
-                session.wait_until_ready(deadline)?;
-                (session, false)
+                let session = Session::attach(id.clone(), deadline);
+                session.wait_until_ready()?;
+                session
             },
             (None, Some(trace)) => {
                 // Counters are embedded by one session and read by another: the session that ran the profile
                 // shows only the memory groups, so occupancy, limiters and the Neural Accelerator need a reload.
                 if !self.skip_profile {
-                    let profiler = Session::open(trace)?;
+                    let profiler = Session::open(trace, deadline)?;
                     eprintln!("session {}: profiling (serial execution, high GPU performance state)", profiler.id());
-                    let profiled = profiler.wait_until_ready(deadline).and_then(|()| profiler.profile_into_trace());
-                    profiler.terminate()?;
+                    let profiled = profiler.wait_until_ready().and_then(|()| profiler.profile_into_trace());
+                    let terminated = profiler.close();
                     profiled?;
+                    terminated?;
                 }
-                let session = Session::open(trace)?;
-                let loaded = session.wait_until_ready(deadline).and_then(|()| session.load_profile(deadline));
-                if let Err(error) = loaded {
-                    session.terminate()?;
-                    return Err(error);
-                }
-                (session, true)
+                let session = Session::open(trace, deadline)?;
+                session.wait_until_ready()?;
+                session.load_profile()?;
+                session
             },
             (None, None) => return Err(Error::MissingTrace),
         };
         eprintln!("session {}", session.id());
         let result = self.collect(&session);
-        if owned && !self.keep_open {
-            return result.and(session.terminate());
+        if session.is_owned() && !self.keep_open {
+            let terminated = session.close();
+            return result.and(terminated);
         }
-        eprintln!("session {0} left open; close it with `gpudebug --terminate {0}`", session.id());
+        let id = session.into_kept_id();
+        eprintln!("session {id} left open; close it with `gpudebug --terminate {id}`");
         result
     }
 

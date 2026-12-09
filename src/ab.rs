@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     statistics::{geometric_mean, median, quantile},
-    telemetry::{IoReportSampler, SmcClient, wait_until_ready},
+    telemetry::{IoReportSampler, SleepGuard, SmcClient, wait_until_ready},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -85,6 +85,8 @@ pub enum Error {
 pub enum AbCommand {
     /// Run every variant once per round in alternating order with thermal gating, then report
     Run(RunArgs),
+    /// Pre-soak to thermal equilibrium, then run back-to-back interleaved ABBA pairs on the hot plateau
+    Soak(SoakArgs),
     /// Summarize the logs of an earlier run, for example with another metric or LOC delta
     Report(ReportArgs),
 }
@@ -93,6 +95,7 @@ impl AbCommand {
     pub fn run(&self) -> Result<(), Error> {
         match self {
             Self::Run(arguments) => arguments.run(),
+            Self::Soak(arguments) => arguments.run(),
             Self::Report(arguments) => arguments.run(),
         }
     }
@@ -133,6 +136,8 @@ pub struct RunTelemetry {
     pub gpu_power_w: Option<f64>,
     pub gpu_energy_mj: Option<f64>,
     pub dram_total_gbs: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ppm_budget_pct: Option<f64>,
     pub cltm_throttled: bool,
     pub pmu_throttle_reason: Option<String>,
     pub thermal_state: String,
@@ -167,96 +172,247 @@ pub struct RunArgs {
 
 impl RunArgs {
     pub fn run(&self) -> Result<(), Error> {
-        self.report.validate()?;
-        let baseline = self.variants.first().ok_or(Error::MissingVariants)?;
-        let mut names = HashSet::new();
-        if let Some(duplicate) = self.variants.iter().find(|variant| !names.insert(variant.name.as_str())) {
-            return Err(Error::DuplicateVariant(duplicate.name.clone()));
-        }
-        if self.rounds <= self.report.discard() {
-            return Err(Error::TooFewRounds {
-                rounds: self.rounds,
-                discard: self.report.discard(),
-            });
-        }
-        fs::create_dir_all(&self.out).map_err(|source| Error::Write {
-            path: self.out.clone(),
-            source,
-        })?;
+        let baseline = validate_run_setup(&self.variants, self.rounds, &self.report, &self.out)?;
+        let _sleep_guard = SleepGuard::acquire("metal-perf ab run")?;
 
         let mut telemetry_ctx = if self.no_telemetry_gate {
             None
         } else {
-            let sampler = IoReportSampler::open()?;
-            let smc = SmcClient::open();
-            Some((sampler, smc))
+            Some((IoReportSampler::open()?, SmcClient::open()))
         };
         let mut telemetry_runs = Vec::new();
 
         for round in 1..=self.rounds {
-            let mut order: Vec<&Variant> = self.variants.iter().collect();
-            if round % 2 == 0 {
-                order.reverse();
-            }
+            let order = round_order(&self.variants, round);
             for variant in order {
                 eprintln!("round {round}/{}: {} after {} s cooldown", self.rounds, variant.name, self.cooldown);
                 thread::sleep(Duration::from_secs(self.cooldown));
 
                 let log = self.out.join(format!("{}_{round}.log", variant.name));
-                let write = |source| Error::Write {
-                    path: log.clone(),
-                    source,
-                };
-                let stdout = fs::File::create(&log).map_err(write)?;
-                let stderr = stdout.try_clone().map_err(write)?;
-
-                let pre_run = if let Some((sampler, smc)) = telemetry_ctx.as_mut() {
+                let temp_before = if let Some((sampler, smc)) = telemetry_ctx.as_mut() {
                     let ready = wait_until_ready(sampler, smc, 250, self.max_gpu_temp, self.cooldown_timeout)?;
-                    let t0 = Instant::now();
-                    let before = sampler.sample()?;
-                    Some((ready.gpu_temp_c, t0, before))
+                    Some(ready.gpu_temp_c)
                 } else {
                     None
                 };
 
-                let status = spawn_variant(variant, round, stdout, stderr)?;
-                if !status.success() {
-                    return Err(Error::RunFailed {
-                        variant: variant.name.clone(),
-                        round,
-                        status: status.to_string(),
-                        log,
-                    });
-                }
-
-                if let (Some((sampler, smc)), Some((gpu_temp_before_c, t0, before))) = (telemetry_ctx.as_mut(), pre_run)
+                if let Some(entry) =
+                    execute_variant_run(variant, round, &log, telemetry_ctx.as_mut(), temp_before.flatten())?
                 {
-                    let elapsed = t0.elapsed();
-                    let after = sampler.sample()?;
-                    let smc_after = smc.as_mut().map(SmcClient::sample).unwrap_or_default();
-                    let delta = sampler.delta(&before, &after, elapsed)?.with_smc(smc_after);
-                    telemetry_runs.push(RunTelemetry {
-                        variant: variant.name.clone(),
-                        round,
-                        wall_ms: elapsed.as_secs_f64() * 1e3,
-                        gpu_temp_before_c,
-                        gpu_temp_after_c: delta.gpu_temp_c,
-                        gpu_freq_mhz: delta.gpu_freq_mhz,
-                        gpu_power_w: delta.gpu_power_w,
-                        gpu_energy_mj: delta.gpu_energy_mj,
-                        dram_total_gbs: delta.dram_total_gbs,
-                        cltm_throttled: delta.cltm_throttled,
-                        pmu_throttle_reason: delta.pmu_throttle_reason,
-                        thermal_state: delta.thermal_state,
-                    });
+                    telemetry_runs.push(entry);
                     write_json(&self.out.join("telemetry.json"), &telemetry_runs)?;
                 }
             }
         }
 
         let explicit_telemetry = (!self.no_telemetry_gate).then_some(telemetry_runs.as_slice());
-        self.report.report_with_telemetry(&self.out, &baseline.name, explicit_telemetry)
+        self.report.report_with_telemetry(&self.out, &baseline.name, explicit_telemetry, "cool", self.report.allow_cltm)
     }
+}
+
+#[derive(Debug, Args)]
+pub struct SoakArgs {
+    /// A variant as name=command, run with `sh -c`; repeat for each variant, the first is the baseline
+    #[arg(long = "variant", required = true)]
+    variants: Vec<Variant>,
+    /// Measured back-to-back rounds after the thermal plateau is reached (order reverses every round)
+    #[arg(long, default_value_t = 6)]
+    rounds: usize,
+    /// Minimum pre-soak duration in seconds before checking for GPU temperature plateau
+    #[arg(long, default_value_t = 90)]
+    soak_seconds: u64,
+    /// Maximum pre-soak duration in seconds before starting measured hot rounds
+    #[arg(long, default_value_t = 240)]
+    max_soak_seconds: u64,
+    /// Consecutive pre-soak GPU temperature delta (°C) that defines thermal plateau
+    #[arg(long, default_value_t = 1.0)]
+    plateau_delta_c: f64,
+    /// Directory for <variant>_<round>.log files, telemetry.json, and summary.json
+    #[arg(long)]
+    out: PathBuf,
+    #[command(flatten)]
+    report: ReportOptions,
+}
+
+impl SoakArgs {
+    pub fn run(&self) -> Result<(), Error> {
+        if !self.plateau_delta_c.is_finite() || self.plateau_delta_c <= 0.0 {
+            return Err(Error::InvalidOption("plateau-delta-c must be finite and positive"));
+        }
+        if self.max_soak_seconds < self.soak_seconds {
+            return Err(Error::InvalidOption("max-soak-seconds must be >= soak-seconds"));
+        }
+        let baseline = validate_run_setup(&self.variants, self.rounds, &self.report, &self.out)?;
+        let _sleep_guard = SleepGuard::acquire("metal-perf ab soak")?;
+
+        let mut telemetry_ctx = (IoReportSampler::open()?, SmcClient::open());
+        let soak_start = Instant::now();
+        let mut soak_step = 0usize;
+        let mut prev_temp_c: Option<f64> = None;
+
+        if self.soak_seconds > 0 {
+            loop {
+                let variant = &self.variants[soak_step % self.variants.len()];
+                soak_step += 1;
+                let log = self.out.join(format!("soak_{soak_step}_{}.log", variant.name));
+                let temp_before = telemetry_ctx.1.as_mut().and_then(|s| s.sample().gpu_temp_c);
+                let entry = execute_variant_run(variant, 0, &log, Some(&mut telemetry_ctx), temp_before)?;
+                let elapsed_s = soak_start.elapsed().as_secs();
+                let temp_after = entry.as_ref().and_then(|t| t.gpu_temp_after_c);
+                let freq = entry.as_ref().and_then(|t| t.gpu_freq_mhz).unwrap_or(f64::NAN);
+                let cltm = entry.as_ref().is_some_and(|t| t.cltm_throttled);
+                eprintln!(
+                    "soak #{soak_step} ({elapsed_s}s): {} temp={}C freq={freq:.0}MHz cltm={cltm}",
+                    variant.name,
+                    temp_after.map_or_else(|| "n/a".to_owned(), |t| format!("{t:.1}")),
+                );
+                if soak_plateau_reached(
+                    elapsed_s,
+                    self.soak_seconds,
+                    self.max_soak_seconds,
+                    prev_temp_c,
+                    temp_after,
+                    self.plateau_delta_c,
+                ) {
+                    break;
+                }
+                prev_temp_c = temp_after;
+            }
+        }
+
+        let mut telemetry_runs = Vec::new();
+        for round in 1..=self.rounds {
+            let order = round_order(&self.variants, round);
+            for variant in order {
+                let temp_before = telemetry_ctx.1.as_mut().and_then(|s| s.sample().gpu_temp_c);
+                eprintln!(
+                    "soak round {round}/{}: {} (hot, 0s cooldown, start={}C)",
+                    self.rounds,
+                    variant.name,
+                    temp_before.map_or_else(|| "n/a".to_owned(), |t| format!("{t:.1}")),
+                );
+                let log = self.out.join(format!("{}_{round}.log", variant.name));
+                if let Some(entry) = execute_variant_run(variant, round, &log, Some(&mut telemetry_ctx), temp_before)? {
+                    telemetry_runs.push(entry);
+                    write_json(&self.out.join("telemetry.json"), &telemetry_runs)?;
+                }
+            }
+        }
+
+        self.report.report_with_telemetry(&self.out, &baseline.name, Some(&telemetry_runs), "soak", true)
+    }
+}
+
+fn validate_run_setup<'a>(
+    variants: &'a [Variant],
+    rounds: usize,
+    report: &ReportOptions,
+    out: &Path,
+) -> Result<&'a Variant, Error> {
+    report.validate()?;
+    let baseline = variants.first().ok_or(Error::MissingVariants)?;
+    let mut names = HashSet::new();
+    if let Some(duplicate) = variants.iter().find(|variant| !names.insert(variant.name.as_str())) {
+        return Err(Error::DuplicateVariant(duplicate.name.clone()));
+    }
+    if rounds <= report.discard() {
+        return Err(Error::TooFewRounds {
+            rounds,
+            discard: report.discard(),
+        });
+    }
+    fs::create_dir_all(out).map_err(|source| Error::Write {
+        path: out.to_owned(),
+        source,
+    })?;
+    Ok(baseline)
+}
+
+fn round_order(
+    variants: &[Variant],
+    round: usize,
+) -> Vec<&Variant> {
+    let mut order: Vec<&Variant> = variants.iter().collect();
+    if round.is_multiple_of(2) {
+        order.reverse();
+    }
+    order
+}
+
+fn soak_plateau_reached(
+    elapsed_s: u64,
+    min_soak_s: u64,
+    max_soak_s: u64,
+    prev_temp_c: Option<f64>,
+    curr_temp_c: Option<f64>,
+    plateau_delta_c: f64,
+) -> bool {
+    if elapsed_s >= max_soak_s {
+        return true;
+    }
+    if elapsed_s < min_soak_s {
+        return false;
+    }
+    match (prev_temp_c, curr_temp_c) {
+        (Some(prev), Some(curr)) => (curr - prev).abs() <= plateau_delta_c,
+        _ => true,
+    }
+}
+
+fn execute_variant_run(
+    variant: &Variant,
+    round: usize,
+    log: &Path,
+    telemetry_ctx: Option<&mut (IoReportSampler, Option<SmcClient>)>,
+    gpu_temp_before_c: Option<f64>,
+) -> Result<Option<RunTelemetry>, Error> {
+    let write = |source| Error::Write {
+        path: log.to_owned(),
+        source,
+    };
+    let stdout = fs::File::create(log).map_err(write)?;
+    let stderr = stdout.try_clone().map_err(write)?;
+
+    let pre = match telemetry_ctx.as_ref() {
+        Some((sampler, _)) => Some((Instant::now(), sampler.sample()?)),
+        None => None,
+    };
+
+    let status = spawn_variant(variant, round, stdout, stderr)?;
+    if !status.success() {
+        return Err(Error::RunFailed {
+            variant: variant.name.clone(),
+            round,
+            status: status.to_string(),
+            log: log.to_owned(),
+        });
+    }
+
+    let Some((sampler, smc)) = telemetry_ctx else {
+        return Ok(None);
+    };
+    let Some((t0, before)) = pre else {
+        return Ok(None);
+    };
+    let elapsed = t0.elapsed();
+    let after = sampler.sample()?;
+    let smc_after = smc.as_mut().map(SmcClient::sample).unwrap_or_default();
+    let delta = sampler.delta(&before, &after, elapsed)?.with_smc(smc_after);
+    Ok(Some(RunTelemetry {
+        variant: variant.name.clone(),
+        round,
+        wall_ms: elapsed.as_secs_f64() * 1e3,
+        gpu_temp_before_c,
+        gpu_temp_after_c: delta.gpu_temp_c,
+        gpu_freq_mhz: delta.gpu_freq_mhz,
+        gpu_power_w: delta.gpu_power_w,
+        gpu_energy_mj: delta.gpu_energy_mj,
+        dram_total_gbs: delta.dram_total_gbs,
+        ppm_budget_pct: delta.ppm_budget_pct,
+        cltm_throttled: delta.cltm_throttled,
+        pmu_throttle_reason: delta.pmu_throttle_reason,
+        thermal_state: delta.thermal_state,
+    }))
 }
 
 fn spawn_variant(
@@ -317,6 +473,17 @@ impl RunSummary {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct VariantTelemetrySummary {
+    pub median_energy_mj: Option<f64>,
+    pub median_power_w: Option<f64>,
+    pub median_freq_mhz: Option<f64>,
+    pub median_temp_after_c: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub median_ppm_budget_pct: Option<f64>,
+    pub cltm_runs: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct VariantSummary {
     pub name: String,
     pub runs: usize,
@@ -327,6 +494,8 @@ pub struct VariantSummary {
     pub tails: Vec<f64>,
     pub best_tail: f64,
     pub min_samples_per_run: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub telemetry: Option<VariantTelemetrySummary>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -340,18 +509,29 @@ pub struct ComparisonSummary {
     pub j_base: f64,
     pub j_cand: f64,
     pub gain_pct: f64,
+    pub loc_penalty_pct: f64,
+    pub net_gain_pct: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub energy_ratio_geomean: Option<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub energy_pair_ratios: Vec<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub energy_gain_pct: Option<f64>,
     pub verdict: &'static str,
 }
 
 #[derive(Debug, Serialize)]
 pub struct ReportSummary {
+    pub mode: &'static str,
     pub baseline: String,
     pub discard: usize,
     pub higher_is_better: bool,
     pub delta_loc: isize,
-    pub lambda_ms: f64,
+    pub lambda_pct: f64,
     pub min_gain_pct: f64,
+    pub allow_cltm: bool,
     pub any_cltm_throttled: bool,
+    pub cltm_throttled_runs: usize,
     pub verdict: Option<&'static str>,
     pub variants: Vec<VariantSummary>,
     pub comparisons: Vec<ComparisonSummary>,
@@ -362,6 +542,8 @@ pub struct VerdictEval {
     pub j_base: f64,
     pub j_cand: f64,
     pub gain_pct: f64,
+    pub loc_penalty_pct: f64,
+    pub net_gain_pct: f64,
     pub keep: bool,
 }
 
@@ -379,12 +561,15 @@ pub struct ReportOptions {
     /// Net owned LOC change of candidate relative to baseline for regularized verdict
     #[arg(long, default_value_t = 0, allow_hyphen_values = true)]
     delta_loc: isize,
-    /// Millisecond-equivalent penalty per positive net LOC added
-    #[arg(long, default_value_t = 0.005)]
-    lambda_ms: f64,
+    /// Scale-invariant gain penalty (% of baseline per +100 positive net LOC)
+    #[arg(long, default_value_t = 0.15)]
+    lambda_pct: f64,
     /// Minimum relative gain (%) required for positive/zero delta_loc acceptance
     #[arg(long, default_value_t = 1.0)]
     min_gain_pct: f64,
+    /// Allow GPU_CLTM throttling without forcing reject (enabled automatically by `ab soak`)
+    #[arg(long)]
+    allow_cltm: bool,
     /// Emit summary JSON to stdout (summary.json is always written to the output directory)
     #[arg(long)]
     json: bool,
@@ -399,8 +584,8 @@ impl ReportOptions {
         if self.metric.captures_len() != 2 {
             return Err(Error::MetricGroups(self.metric.captures_len().saturating_sub(1)));
         }
-        if !self.lambda_ms.is_finite() || self.lambda_ms < 0.0 {
-            return Err(Error::InvalidOption("lambda-ms must be finite and non-negative"));
+        if !self.lambda_pct.is_finite() || self.lambda_pct < 0.0 {
+            return Err(Error::InvalidOption("lambda-pct must be finite and non-negative"));
         }
         if !self.min_gain_pct.is_finite() {
             return Err(Error::InvalidOption("min-gain-pct must be finite"));
@@ -429,7 +614,12 @@ impl ReportOptions {
         directory: &Path,
         baseline: &str,
     ) -> Result<(), Error> {
-        self.report_with_telemetry(directory, baseline, None)
+        let mode = if self.allow_cltm {
+            "soak"
+        } else {
+            "cool"
+        };
+        self.report_with_telemetry(directory, baseline, None, mode, self.allow_cltm)
     }
 
     fn report_with_telemetry(
@@ -437,6 +627,8 @@ impl ReportOptions {
         directory: &Path,
         baseline: &str,
         telemetry_override: Option<&[RunTelemetry]>,
+        mode: &'static str,
+        allow_cltm: bool,
     ) -> Result<(), Error> {
         self.validate()?;
         let tail_label = if self.higher_is_better {
@@ -446,10 +638,17 @@ impl ReportOptions {
         };
         let runs = load_runs(directory, self)?;
         let base = runs.get(baseline).ok_or_else(|| Error::UnknownBaseline(baseline.to_owned()))?;
-        let any_cltm_throttled = match telemetry_override {
-            Some(runs_tel) => runs_tel.iter().any(|t| t.round > self.discard && t.cltm_throttled),
-            None => read_telemetry_cltm(directory, self.discard)?,
+        let owned_telemetry;
+        let telemetry_entries: &[RunTelemetry] = match telemetry_override {
+            Some(runs_tel) => runs_tel,
+            None => {
+                owned_telemetry = read_telemetry_entries(directory)?;
+                &owned_telemetry
+            },
         };
+        let kept_telemetry: Vec<&RunTelemetry> = telemetry_entries.iter().filter(|t| t.round > self.discard).collect();
+        let cltm_throttled_runs = kept_telemetry.iter().filter(|t| t.cltm_throttled).count();
+        let any_cltm_throttled = cltm_throttled_runs > 0;
 
         let mut variant_summaries = Vec::with_capacity(runs.len());
         for (variant, rounds) in &runs {
@@ -475,25 +674,25 @@ impl ReportOptions {
                 best_tail: best_value(&tails, self.higher_is_better),
                 tails,
                 min_samples_per_run: rounds.values().map(|run| run.samples).min().unwrap_or(0),
+                telemetry: summarize_variant_telemetry(&kept_telemetry, variant),
             });
         }
 
         let base_medians: Vec<f64> = base.values().map(|run| run.median).collect();
-        let base_overall = median_of(&base_medians);
         let base_best = best_value(&base_medians, self.higher_is_better);
         let mut comparisons = Vec::new();
         for (variant, rounds) in runs.iter().filter(|(variant, _)| variant.as_str() != baseline) {
-            let pairs: Vec<(&RunSummary, &RunSummary)> =
-                rounds.iter().filter_map(|(round, run)| Some((run, base.get(round)?))).collect();
+            let pairs: Vec<(usize, &RunSummary, &RunSummary)> =
+                rounds.iter().filter_map(|(&round, run)| Some((round, run, base.get(&round)?))).collect();
             if pairs.is_empty() {
                 return Err(Error::NoPairedRounds {
                     variant: variant.clone(),
                     baseline: baseline.to_owned(),
                 });
             }
-            let pair_ratios: Vec<f64> = pairs.iter().map(|(run, b)| run.median / b.median).collect();
-            let tail_ratios: Vec<f64> = pairs.iter().map(|(run, b)| run.tail / b.tail).collect();
-            for (&ratio, (&tail_r, (run, b))) in pair_ratios.iter().zip(tail_ratios.iter().zip(pairs.iter())) {
+            let pair_ratios: Vec<f64> = pairs.iter().map(|(_, run, b)| run.median / b.median).collect();
+            let tail_ratios: Vec<f64> = pairs.iter().map(|(_, run, b)| run.tail / b.tail).collect();
+            for (&ratio, (&tail_r, (_, run, b))) in pair_ratios.iter().zip(tail_ratios.iter().zip(pairs.iter())) {
                 if !ratio.is_finite() || ratio <= 0.0 {
                     return Err(Error::NonPositiveMetric {
                         variant: variant.clone(),
@@ -510,14 +709,15 @@ impl ReportOptions {
             let ratio_geomean = geometric_mean(&pair_ratios);
             let tail_ratio_geomean = geometric_mean(&tail_ratios);
             let run_medians: Vec<f64> = rounds.values().map(|run| run.median).collect();
-            let cand_overall = median_of(&run_medians);
             let best_run_ratio = best_value(&run_medians, self.higher_is_better) / base_best;
-            let eval = evaluate_verdict(base_overall, cand_overall, ratio_geomean, self, any_cltm_throttled).map_err(
-                |value| Error::NonPositiveMetric {
+            let eval = evaluate_verdict(ratio_geomean, self, any_cltm_throttled, allow_cltm).map_err(|value| {
+                Error::NonPositiveMetric {
                     variant: variant.clone(),
                     value,
-                },
-            )?;
+                }
+            })?;
+            let (energy_ratio_geomean, energy_pair_ratios, energy_gain_pct) =
+                paired_energy_ratios(&kept_telemetry, baseline, variant);
             comparisons.push(ComparisonSummary {
                 variant: variant.clone(),
                 baseline: baseline.to_owned(),
@@ -528,6 +728,11 @@ impl ReportOptions {
                 j_base: eval.j_base,
                 j_cand: eval.j_cand,
                 gain_pct: eval.gain_pct,
+                loc_penalty_pct: eval.loc_penalty_pct,
+                net_gain_pct: eval.net_gain_pct,
+                energy_ratio_geomean,
+                energy_pair_ratios,
+                energy_gain_pct,
                 verdict: if eval.keep {
                     "keep"
                 } else {
@@ -537,13 +742,16 @@ impl ReportOptions {
         }
 
         let summary = ReportSummary {
+            mode,
             baseline: baseline.to_owned(),
             discard: self.discard,
             higher_is_better: self.higher_is_better,
             delta_loc: self.delta_loc,
-            lambda_ms: self.lambda_ms,
+            lambda_pct: self.lambda_pct,
             min_gain_pct: self.min_gain_pct,
+            allow_cltm,
             any_cltm_throttled,
+            cltm_throttled_runs,
             verdict: (comparisons.len() == 1).then(|| comparisons[0].verdict),
             variants: variant_summaries,
             comparisons,
@@ -572,13 +780,23 @@ impl ReportOptions {
                 v.best_tail,
                 v.min_samples_per_run,
             );
+            if let Some(tel) = &v.telemetry {
+                println!(
+                    "  telemetry: energy={} mJ  power={} W  freq={} MHz  temp_after={} C  cltm_runs={}",
+                    fmt_opt(tel.median_energy_mj, 1),
+                    fmt_opt(tel.median_power_w, 2),
+                    fmt_opt(tel.median_freq_mhz, 0),
+                    fmt_opt(tel.median_temp_after_c, 1),
+                    tel.cltm_runs,
+                );
+            }
         }
         let direction = if self.higher_is_better {
             "higher"
         } else {
             "lower"
         };
-        println!("ratios are variant / {baseline}; {direction} values are better");
+        println!("ratios are variant / {baseline}; {direction} values are better (mode={mode})");
         for cmp in &summary.comparisons {
             println!(
                 "{} / {}: median ratio geomean {:.3} (pairs {}), {tail_label} ratio geomean {:.3}, best-run ratio {:.3}",
@@ -589,9 +807,25 @@ impl ReportOptions {
                 cmp.tail_ratio_geomean,
                 cmp.best_run_ratio,
             );
+            if let (Some(e_ratio), Some(e_gain)) = (cmp.energy_ratio_geomean, cmp.energy_gain_pct) {
+                println!(
+                    "energy mJ ({} / {}): ratio geomean {:.3} ({:+.2}% saved, pairs {})",
+                    cmp.variant,
+                    cmp.baseline,
+                    e_ratio,
+                    e_gain,
+                    list(&cmp.energy_pair_ratios),
+                );
+            }
             println!(
-                "objective J: base={:.3} cand={:.3} delta_loc={} gain={:+.2}% verdict={}",
-                cmp.j_base, cmp.j_cand, self.delta_loc, cmp.gain_pct, cmp.verdict,
+                "objective J: base={:.4} cand={:.4} delta_loc={} gain={:+.2}% penalty=-{:.2}% net={:+.2}% verdict={}",
+                cmp.j_base,
+                cmp.j_cand,
+                self.delta_loc,
+                cmp.gain_pct,
+                cmp.loc_penalty_pct,
+                cmp.net_gain_pct,
+                cmp.verdict,
             );
         }
         Ok(())
@@ -599,33 +833,32 @@ impl ReportOptions {
 }
 
 pub fn evaluate_verdict(
-    base_median: f64,
-    cand_median: f64,
     geomean_ratio: f64,
     options: &ReportOptions,
     any_cltm_throttled: bool,
+    allow_cltm: bool,
 ) -> Result<VerdictEval, f64> {
-    let loc_penalty_ms = options.lambda_ms * (options.delta_loc.max(0) as f64);
+    if !geomean_ratio.is_finite() || geomean_ratio <= 0.0 {
+        return Err(geomean_ratio);
+    }
+    let loc_penalty_pct = options.lambda_pct * (options.delta_loc.max(0) as f64) / 100.0;
+    let penalty_factor = 1.0 + loc_penalty_pct / 100.0;
     let (j_base, j_cand, gain_pct) = if options.higher_is_better {
-        if base_median <= 0.0 || !base_median.is_finite() {
-            return Err(base_median);
-        }
-        if cand_median <= 0.0 || !cand_median.is_finite() {
-            return Err(cand_median);
-        }
-        let base_ms_equiv = 1000.0 / base_median;
-        let cand_ms_equiv = 1000.0 / cand_median;
-        (base_ms_equiv, cand_ms_equiv + loc_penalty_ms, (geomean_ratio - 1.0) * 100.0)
+        (1.0, penalty_factor / geomean_ratio, (geomean_ratio - 1.0) * 100.0)
     } else {
-        (base_median, cand_median + loc_penalty_ms, (1.0 - geomean_ratio) * 100.0)
+        (1.0, geomean_ratio * penalty_factor, (1.0 - geomean_ratio) * 100.0)
     };
+    let net_gain_pct = gain_pct - loc_penalty_pct;
 
-    let keep = !any_cltm_throttled
-        && ((gain_pct >= options.min_gain_pct && j_cand < j_base) || (options.delta_loc < 0 && gain_pct >= -0.2));
+    let cltm_ok = allow_cltm || !any_cltm_throttled;
+    let keep = cltm_ok
+        && ((gain_pct >= options.min_gain_pct && net_gain_pct > 0.0) || (options.delta_loc < 0 && gain_pct >= -0.2));
     Ok(VerdictEval {
         j_base,
         j_cand,
         gain_pct,
+        loc_penalty_pct,
+        net_gain_pct,
         keep,
     })
 }
@@ -671,14 +904,11 @@ fn load_runs(
     Ok(runs)
 }
 
-fn read_telemetry_cltm(
-    directory: &Path,
-    discard: usize,
-) -> Result<bool, Error> {
+fn read_telemetry_entries(directory: &Path) -> Result<Vec<RunTelemetry>, Error> {
     let path = directory.join("telemetry.json");
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(source) => {
             return Err(Error::Read {
                 path,
@@ -686,8 +916,63 @@ fn read_telemetry_cltm(
             });
         },
     };
-    let entries: Vec<RunTelemetry> = serde_json::from_str(&text)?;
-    Ok(entries.iter().any(|t| t.round > discard && t.cltm_throttled))
+    Ok(serde_json::from_str(&text)?)
+}
+
+fn summarize_variant_telemetry(
+    entries: &[&RunTelemetry],
+    variant: &str,
+) -> Option<VariantTelemetrySummary> {
+    let rows: Vec<&RunTelemetry> = entries.iter().copied().filter(|t| t.variant == variant).collect();
+    if rows.is_empty() {
+        return None;
+    }
+    Some(VariantTelemetrySummary {
+        median_energy_mj: opt_median(rows.iter().filter_map(|t| t.gpu_energy_mj)),
+        median_power_w: opt_median(rows.iter().filter_map(|t| t.gpu_power_w)),
+        median_freq_mhz: opt_median(rows.iter().filter_map(|t| t.gpu_freq_mhz)),
+        median_temp_after_c: opt_median(rows.iter().filter_map(|t| t.gpu_temp_after_c)),
+        median_ppm_budget_pct: opt_median(rows.iter().filter_map(|t| t.ppm_budget_pct)),
+        cltm_runs: rows.iter().filter(|t| t.cltm_throttled).count(),
+    })
+}
+
+fn paired_energy_ratios(
+    entries: &[&RunTelemetry],
+    baseline: &str,
+    variant: &str,
+) -> (Option<f64>, Vec<f64>, Option<f64>) {
+    let base_by_round: BTreeMap<usize, f64> = entries
+        .iter()
+        .filter(|t| t.variant == baseline)
+        .filter_map(|t| t.gpu_energy_mj.filter(|&e| e.is_finite() && e > 0.0).map(|e| (t.round, e)))
+        .collect();
+    let cand_by_round: BTreeMap<usize, f64> = entries
+        .iter()
+        .filter(|t| t.variant == variant)
+        .filter_map(|t| t.gpu_energy_mj.filter(|&e| e.is_finite() && e > 0.0).map(|e| (t.round, e)))
+        .collect();
+    let pair_ratios: Vec<f64> = cand_by_round
+        .iter()
+        .filter_map(|(round, &cand_e)| base_by_round.get(round).map(|&base_e| cand_e / base_e))
+        .collect();
+    if pair_ratios.is_empty() {
+        return (None, Vec::new(), None);
+    }
+    let ratio = geometric_mean(&pair_ratios);
+    (Some(ratio), pair_ratios, Some((1.0 - ratio) * 100.0))
+}
+
+fn opt_median(values: impl Iterator<Item = f64>) -> Option<f64> {
+    let vals: Vec<f64> = values.filter(|v| v.is_finite()).collect();
+    (!vals.is_empty()).then(|| median_of(&vals))
+}
+
+fn fmt_opt(
+    value: Option<f64>,
+    decimals: usize,
+) -> String {
+    value.map_or_else(|| "n/a".to_owned(), |v| format!("{v:.decimals$}"))
 }
 
 fn write_json<T: Serialize>(
@@ -777,7 +1062,10 @@ mod tests {
 
     use regex::Regex;
 
-    use crate::ab::{ReportOptions, RunTelemetry, Variant, evaluate_verdict};
+    use crate::{
+        ab::{ReportOptions, RunTelemetry, Variant, evaluate_verdict, soak_plateau_reached},
+        telemetry::SleepGuard,
+    };
 
     fn test_options() -> ReportOptions {
         ReportOptions {
@@ -785,8 +1073,9 @@ mod tests {
             discard: 0,
             higher_is_better: false,
             delta_loc: 0,
-            lambda_ms: 0.005,
+            lambda_pct: 0.15,
             min_gain_pct: 1.0,
+            allow_cltm: false,
             json: false,
         }
     }
@@ -831,70 +1120,106 @@ mod tests {
     }
 
     #[test]
-    fn evaluates_loc_regularized_verdicts() {
+    fn evaluates_scale_invariant_loc_regularized_verdicts() {
         let mut opts = test_options();
-        opts.delta_loc = 20;
-        let fast_clean = evaluate_verdict(10.0, 9.5, 0.95, &opts, false).unwrap();
+        opts.delta_loc = 432;
+        let fast_clean = evaluate_verdict(0.9799, &opts, false, false).unwrap();
         assert!(fast_clean.keep);
-        assert!((fast_clean.gain_pct - 5.0).abs() < 1e-9);
-        assert!((fast_clean.j_cand - 9.6).abs() < 1e-9);
+        assert!((fast_clean.gain_pct - 2.01).abs() < 1e-6);
+        assert!((fast_clean.loc_penalty_pct - 0.648).abs() < 1e-6);
+        assert!(fast_clean.net_gain_pct > 1.3);
 
-        opts.delta_loc = 100;
-        let penalized_out = evaluate_verdict(10.0, 9.85, 0.985, &opts, false).unwrap();
+        // Large LOC bloat (+1000 LOC => 1.5% penalty) rejects a +1.2% gain even though gain >= min_gain_pct.
+        opts.delta_loc = 1000;
+        let penalized_out = evaluate_verdict(0.988, &opts, false, false).unwrap();
         assert!(!penalized_out.keep);
 
         opts.delta_loc = -25;
-        let negative_loc_parity = evaluate_verdict(10.0, 10.01, 1.001, &opts, false).unwrap();
+        let negative_loc_parity = evaluate_verdict(1.001, &opts, false, false).unwrap();
         assert!(negative_loc_parity.keep);
 
-        let negative_loc_regression = evaluate_verdict(10.0, 10.05, 1.005, &opts, false).unwrap();
+        let negative_loc_regression = evaluate_verdict(1.005, &opts, false, false).unwrap();
         assert!(!negative_loc_regression.keep);
 
+        // Cool mode rejects CLTM; soak mode (`allow_cltm = true`) accepts sustained gain under CLTM.
         opts.delta_loc = 0;
-        let throttled = evaluate_verdict(10.0, 8.0, 0.80, &opts, true).unwrap();
-        assert!(!throttled.keep);
+        assert!(!evaluate_verdict(0.95, &opts, true, false).unwrap().keep);
+        assert!(evaluate_verdict(0.95, &opts, true, true).unwrap().keep);
 
         opts.higher_is_better = true;
-        opts.delta_loc = 10;
-        let tput_keep = evaluate_verdict(100.0, 105.0, 1.05, &opts, false).unwrap();
+        opts.delta_loc = 100;
+        let tput_keep = evaluate_verdict(1.02, &opts, false, false).unwrap();
         assert!(tput_keep.keep);
 
-        opts.delta_loc = 50;
-        let tput_penalized = evaluate_verdict(100.0, 101.2, 1.012, &opts, false).unwrap();
+        opts.delta_loc = 2000;
+        let tput_penalized = evaluate_verdict(1.02, &opts, false, false).unwrap();
         assert!(!tput_penalized.keep);
     }
 
     #[test]
-    fn report_reads_telemetry_json_and_writes_summary_json() {
+    fn detects_soak_thermal_plateau() {
+        assert!(!soak_plateau_reached(60, 90, 240, Some(88.0), Some(88.2), 1.0));
+        assert!(!soak_plateau_reached(95, 90, 240, Some(85.0), Some(87.5), 1.0));
+        assert!(soak_plateau_reached(95, 90, 240, Some(88.0), Some(88.7), 1.0));
+        assert!(soak_plateau_reached(240, 90, 240, Some(80.0), Some(89.0), 1.0));
+    }
+
+    #[test]
+    fn acquires_and_releases_sleep_guard() {
+        let guard = SleepGuard::acquire("metal-perf unit test").expect("sleep assertion");
+        drop(guard);
+    }
+
+    #[test]
+    fn report_reads_telemetry_json_and_writes_energy_and_summary_json() {
         let dir = std::env::temp_dir().join(format!("metal_perf_ab_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("base_2.log"), "time 10.0\n").unwrap();
         fs::write(dir.join("cand_2.log"), "time 8.0\n").unwrap();
 
-        let telemetry = vec![RunTelemetry {
-            variant: "cand".to_owned(),
-            round: 2,
-            wall_ms: 100.0,
-            gpu_temp_before_c: Some(50.0),
-            gpu_temp_after_c: Some(85.0),
-            gpu_freq_mhz: Some(1500.0),
-            gpu_power_w: Some(45.0),
-            gpu_energy_mj: Some(4500.0),
-            dram_total_gbs: Some(250.0),
-            cltm_throttled: true,
-            pmu_throttle_reason: Some("GPU0_TH".to_owned()),
-            thermal_state: "Serious".to_owned(),
-        }];
+        let telemetry = vec![
+            RunTelemetry {
+                variant: "base".to_owned(),
+                round: 2,
+                wall_ms: 100.0,
+                gpu_temp_before_c: Some(50.0),
+                gpu_temp_after_c: Some(82.0),
+                gpu_freq_mhz: Some(1500.0),
+                gpu_power_w: Some(50.0),
+                gpu_energy_mj: Some(5000.0),
+                dram_total_gbs: Some(250.0),
+                ppm_budget_pct: Some(100.0),
+                cltm_throttled: false,
+                pmu_throttle_reason: None,
+                thermal_state: "Nominal".to_owned(),
+            },
+            RunTelemetry {
+                variant: "cand".to_owned(),
+                round: 2,
+                wall_ms: 90.0,
+                gpu_temp_before_c: Some(50.0),
+                gpu_temp_after_c: Some(85.0),
+                gpu_freq_mhz: Some(1500.0),
+                gpu_power_w: Some(45.0),
+                gpu_energy_mj: Some(4500.0),
+                dram_total_gbs: Some(250.0),
+                ppm_budget_pct: Some(92.0),
+                cltm_throttled: true,
+                pmu_throttle_reason: Some("GPU0_TH".to_owned()),
+                thermal_state: "Serious".to_owned(),
+            },
+        ];
         fs::write(dir.join("telemetry.json"), serde_json::to_string(&telemetry).unwrap()).unwrap();
 
-        let options = ReportOptions {
+        let mut options = ReportOptions {
             metric: Regex::new(r"^time (\S+)$").unwrap(),
             discard: 1,
             higher_is_better: false,
             delta_loc: 0,
-            lambda_ms: 0.005,
+            lambda_pct: 0.15,
             min_gain_pct: 1.0,
+            allow_cltm: false,
             json: true,
         };
         options.report(&dir, "base").unwrap();
@@ -902,7 +1227,19 @@ mod tests {
         let summary_text = fs::read_to_string(dir.join("summary.json")).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&summary_text).unwrap();
         assert_eq!(parsed["any_cltm_throttled"], true);
+        assert_eq!(parsed["cltm_throttled_runs"], 1);
         assert_eq!(parsed["verdict"], "reject");
+        let energy_ratio = parsed["comparisons"][0]["energy_ratio_geomean"].as_f64().unwrap();
+        assert!((energy_ratio - 0.9).abs() < 1e-9);
+        let energy_gain = parsed["comparisons"][0]["energy_gain_pct"].as_f64().unwrap();
+        assert!((energy_gain - 10.0).abs() < 1e-9);
+
+        options.allow_cltm = true;
+        options.report(&dir, "base").unwrap();
+        let soak_summary: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(dir.join("summary.json")).unwrap()).unwrap();
+        assert_eq!(soak_summary["mode"], "soak");
+        assert_eq!(soak_summary["verdict"], "keep");
 
         let _ = fs::remove_dir_all(&dir);
     }

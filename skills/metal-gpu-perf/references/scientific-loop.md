@@ -4,9 +4,9 @@ Autonomous kernel and runtime optimization fails in three predictable ways: opti
 
 ## The three-tier gate & LOC-regularized objective
 
-Minimize regularized step/round latency across held-out workloads subject to exact correctness:
+Minimize scale-invariant LOC-regularized latency and GPU energy (`mJ`) across held-out workloads subject to exact correctness:
 
-$$J(\text{code}) = \text{ms}(\text{code}) + \lambda \cdot \max(0, \Delta\text{LOC}), \quad \lambda = 0.005\ \text{ms/LOC}$$
+$$\text{net\_gain\_pct} = \text{gain\_pct} - \frac{\lambda_{\%}}{100} \cdot \max(0, \Delta\text{LOC}), \quad \lambda_{\%} = 0.15\% \text{ per }+100\text{ LOC}$$
 
 Every candidate change passes three increasingly expensive tiers:
 
@@ -23,13 +23,14 @@ Every candidate change passes three increasingly expensive tiers:
    ```
    - `profile` batches `list`/`info` queries (`16–24×` faster), runs two sessions for full counter groups, and captures `heatmap/compute` `_top100.json` hotspots.
    - `counters` emits causal per-group diagnosis: `diagnosis.bottleneck`, `omu_dominant_cause`, `aliased` (`< 3` APS samples / `< 20 µs`), `bw_saturated` (`>= 88%` peak BW), and `heatmap_top100`.
-3. **Tier 3 (Uninstrumented thermal-gated LOC-regularized acceptance)**:
+3. **Tier 3 (Uninstrumented thermal-gated acceptance + periodic hot soak)**:
    ```sh
-   metal-perf telemetry status --wait-cool --max-gpu-temp 58 --json
-   metal-perf ab run --delta-loc <N> --lambda-ms 0.005 --min-gain-pct 1.0 --variant a=... --variant b=... --metric <regex> --out <dir> --json
+   metal-perf telemetry status --wait-cool --max-gpu-temp 68.5 --json
+   metal-perf ab run --delta-loc <N> --lambda-pct 0.15 --min-gain-pct 1.0 --variant a=... --variant b=... --metric <regex> --out <dir> --json
+   metal-perf ab soak --soak-seconds 90 --rounds 6 --delta-loc <N> --variant a=... --variant b=... --metric <regex> --out <dir> --json
    ```
-   - Polls `AppleSMC` (`TVDG` GPU max °C, `TVMR`/`TVMX` DRAM max °C, `F0Ac`/`F1Ac`, `PHPS`/`PSTR`) + `IOReport` (`PMP0` `DCS BW`, `AFR BW`, `AGX Mem Latency`, `GPU Stats` `GPUPH` + `GPU_CLTM`/`PWRCTRL`/`PMU_RC`/`GPU_PPM`), records `<out>/telemetry.json`, and fails/rejects if `GPU_CLTM` throttles.
-   - Accepts only when `!any_cltm_throttled && ((gain_pct >= min_gain_pct && J_cand < J_base) || (delta_loc < 0 && gain_pct >= -0.2))`.
+   - Holds an IOKit sleep assertion, polls `AppleSMC` + `IOReport` (`PMP0`, `GPUPH`, `"GPU Energy"`, `GPU_PPM`, `GPU_CLTM`), records `<out>/telemetry.json` and paired GPU energy (`mJ`) ratios, and rejects on `GPU_CLTM` in cool mode (`ab soak` evaluates sustained hot-plateau latency & `mJ` with `allow_cltm = true`).
+   - Accepts when `cltm_ok && ((gain_pct >= min_gain_pct && net_gain_pct > 0) || (delta_loc < 0 && gain_pct >= -0.2))`.
 
 ## Six causal identifiability laws
 
@@ -48,7 +49,7 @@ Every candidate change passes three increasingly expensive tiers:
 
 ```text
 You are an autonomous systems & kernel performance engineer running a 3-tier causal gradient-descent loop.
-Goal: minimize J(code) = ms(code) + 0.005 * max(0, delta_LOC) with exact numerical parity and zero step-time allocations.
+Goal: maximize scale-invariant LOC-regularized gain (net_gain_pct = gain_pct - 0.15 * max(0, delta_LOC) / 100) and reduce GPU energy (mJ) with exact numerical parity and zero step-time allocations.
 
 Protocol per iteration:
 1. Tier 2 Diagnose: run batched `metal-perf profile` + `metal-perf counters --encoder N --peak-bw <GB/s> --json`;

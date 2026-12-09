@@ -1,9 +1,9 @@
 use std::{
     ffi::OsStr,
     fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::{self, Command, Stdio},
+    process::{self, Command, Output, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -12,33 +12,50 @@ use serde_json::{Deserializer, Value};
 
 use crate::profile::Error;
 
-const POLL_INTERVAL: Duration = Duration::from_millis(250);
+const POLL_INTERVAL: Duration = Duration::from_millis(100);
+const TERMINATE_TIMEOUT: Duration = Duration::from_secs(15);
 const BATCH_CHUNK_SIZE: usize = 128;
 
 pub struct Session {
     id: String,
+    owned: bool,
+    deadline: Instant,
 }
 
 impl Session {
-    pub fn open(trace: &Path) -> Result<Self, Error> {
-        let output = gpudebug([
-            OsStr::new("-q"),
-            OsStr::new("--timeout"),
-            OsStr::new("0"),
-            OsStr::new("-t"),
-            trace.as_os_str(),
-            OsStr::new("-c"),
-            OsStr::new("list"),
-        ])?;
+    pub fn open(
+        trace: &Path,
+        deadline: Instant,
+    ) -> Result<Self, Error> {
+        let output = gpudebug_until(
+            [
+                OsStr::new("-q"),
+                OsStr::new("--timeout"),
+                OsStr::new("0"),
+                OsStr::new("-t"),
+                trace.as_os_str(),
+                OsStr::new("-c"),
+                OsStr::new("list"),
+            ],
+            deadline,
+            "opening gpudebug session",
+        )?;
         let id = parse_session_id(&output).ok_or(Error::NoSession(output))?;
         Ok(Self {
             id,
+            owned: true,
+            deadline,
         })
     }
 
-    pub fn attach(id: String) -> Self {
+    pub fn attach(
+        id: String,
+        deadline: Instant,
+    ) -> Self {
         Self {
             id,
+            owned: false,
+            deadline,
         }
     }
 
@@ -46,12 +63,23 @@ impl Session {
         &self.id
     }
 
-    pub fn wait_until_ready(
-        &self,
-        deadline: Instant,
-    ) -> Result<(), Error> {
+    pub fn is_owned(&self) -> bool {
+        self.owned
+    }
+
+    pub fn into_kept_id(mut self) -> String {
+        self.owned = false;
+        self.id.clone()
+    }
+
+    pub fn close(mut self) -> Result<(), Error> {
+        self.owned = false;
+        terminate_id(&self.id)
+    }
+
+    pub fn wait_until_ready(&self) -> Result<(), Error> {
         loop {
-            let listing = gpudebug(["-l"])?;
+            let listing = gpudebug_until(["-l"], self.deadline, "gpudebug session listing")?;
             let row = listing.lines().find_map(|line| {
                 let mut words = line.split_whitespace();
                 (words.next() == Some(self.id.as_str())).then(|| words.collect::<Vec<_>>())
@@ -60,7 +88,7 @@ impl Session {
                 None => return Err(Error::SessionMissing(self.id.clone())),
                 Some(words) if words.contains(&"ready") => return Ok(()),
                 Some(words) if words.contains(&"error") => return Err(Error::SessionFailed(self.id.clone())),
-                Some(_) => pause(deadline, "the trace to load")?,
+                Some(_) => pause(self.deadline, "the trace to load")?,
             }
         }
     }
@@ -68,7 +96,18 @@ impl Session {
     /// Profiles the replay and embeds the result in the trace. The session that ran the profile exposes only the
     /// memory counter groups; `load` in a new session exposes all of them.
     pub fn profile_into_trace(&self) -> Result<(), Error> {
-        let output = self.execute(&[], "profile run --embed --gpu-state high --exec serial", false)?;
+        let output = match self.execute(&[], "profile run --embed --gpu-state high --exec serial", false, "profile run")
+        {
+            Ok(output) => output,
+            Err(Error::Failed {
+                output,
+                ..
+            }) if is_profiler_lock_error(&output) => return Err(Error::ProfilerLocked(output)),
+            Err(error) => return Err(error),
+        };
+        if is_profiler_lock_error(&output) {
+            return Err(Error::ProfilerLocked(output));
+        }
         if !output.contains("Profile data collected") {
             return Err(Error::ProfileFailed(output));
         }
@@ -76,11 +115,8 @@ impl Session {
     }
 
     /// Loads the profile embedded in the trace and waits for the performance tree.
-    pub fn load_profile(
-        &self,
-        deadline: Instant,
-    ) -> Result<(), Error> {
-        let output = self.execute(&[], "profile load", false)?;
+    pub fn load_profile(&self) -> Result<(), Error> {
+        let output = self.execute(&[], "profile load", false, "profile load")?;
         if !output.contains("Profile data loaded") {
             return Err(Error::ProfileFailed(output));
         }
@@ -91,7 +127,7 @@ impl Session {
             if ready {
                 return Ok(());
             }
-            pause(deadline, "the performance tree")?;
+            pause(self.deadline, "the performance tree")?;
         }
     }
 
@@ -167,29 +203,23 @@ impl Session {
         &self,
         chunk: &[(&[&str], &str)],
     ) -> Result<Vec<Value>, Error> {
-        let mut child = Command::new("gpudebug")
-            .args(["-s", self.id.as_str(), "-q", "--json"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(Error::Spawn)?;
-
-        let Some(mut stdin) = child.stdin.take() else {
-            return Err(Error::Io(io::Error::other("missing gpudebug stdin pipe")));
-        };
+        let mut script = Vec::new();
         for &(path, command) in chunk {
-            writeln!(stdin, "go /").map_err(Error::Io)?;
+            writeln!(script, "go /").map_err(Error::Io)?;
             for node in path {
-                writeln!(stdin, "go {node}").map_err(Error::Io)?;
+                writeln!(script, "go {node}").map_err(Error::Io)?;
             }
-            writeln!(stdin, "{command}").map_err(Error::Io)?;
+            writeln!(script, "{command}").map_err(Error::Io)?;
         }
-        writeln!(stdin, "exit").map_err(Error::Io)?;
-        stdin.flush().map_err(Error::Io)?;
-        drop(stdin);
+        writeln!(script, "exit").map_err(Error::Io)?;
 
-        let output = child.wait_with_output().map_err(Error::Io)?;
+        let output = run_program_until(
+            "gpudebug",
+            ["-s", self.id.as_str(), "-q", "--json"],
+            Some(&script),
+            self.deadline,
+            "gpudebug batch query",
+        )?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         let combined = format!("{stdout}{stderr}");
@@ -221,14 +251,14 @@ impl Session {
             if staging.to_string_lossy().contains(char::is_whitespace) {
                 return Err(Error::PathWithSpace(staging));
             }
-            self.execute(path, &format!("fetch {name} --out {}", staging.display()), false)?;
+            self.execute(path, &format!("fetch {name} --out {}", staging.display()), false, "counter fetch")?;
             let moved = fs::copy(&staging, destination).and_then(|_| fs::remove_file(&staging));
             return moved.map_err(|source| Error::Write {
                 path: destination.to_owned(),
                 source,
             });
         }
-        self.execute(path, &format!("fetch {name} --out {}", destination.display()), false)?;
+        self.execute(path, &format!("fetch {name} --out {}", destination.display()), false, "counter fetch")?;
         Ok(())
     }
 
@@ -275,7 +305,7 @@ impl Session {
         arguments.push("-c".to_owned());
         arguments.push(format!("fetch {cost_type}"));
 
-        let stdout = match gpudebug(&arguments) {
+        let stdout = match gpudebug_until(&arguments, self.deadline, "heatmap fetch") {
             Ok(stdout) => stdout,
             Err(Error::Failed {
                 ..
@@ -317,15 +347,12 @@ impl Session {
         Ok(Some(parsed))
     }
 
-    pub fn terminate(&self) -> Result<(), Error> {
-        gpudebug(["--terminate", self.id.as_str()]).map(drop)
-    }
-
     fn execute(
         &self,
         path: &[&str],
         command: &str,
         json: bool,
+        what: &'static str,
     ) -> Result<String, Error> {
         let mut commands = vec!["go /".to_owned()];
         commands.extend(path.iter().map(|node| format!("go {node}")));
@@ -338,8 +365,24 @@ impl Session {
             arguments.push("-c".to_owned());
             arguments.push(command);
         }
-        gpudebug(&arguments)
+        gpudebug_until(&arguments, self.deadline, what)
     }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if self.owned {
+            let _ = terminate_id(&self.id);
+        }
+    }
+}
+
+fn terminate_id(id: &str) -> Result<(), Error> {
+    gpudebug_until(["--terminate", id], Instant::now() + TERMINATE_TIMEOUT, "terminating gpudebug session").map(drop)
+}
+
+fn is_profiler_lock_error(output: &str) -> bool {
+    output.contains("Failed to start GPU profiling session")
 }
 
 fn find_top100_in_dir(directory: &Path) -> Result<Option<PathBuf>, Error> {
@@ -445,9 +488,13 @@ fn extract_batch_answers(
     Ok(answers)
 }
 
-fn gpudebug(arguments: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Result<String, Error> {
+fn gpudebug_until(
+    arguments: impl IntoIterator<Item = impl AsRef<OsStr>>,
+    deadline: Instant,
+    what: &'static str,
+) -> Result<String, Error> {
     let arguments: Vec<_> = arguments.into_iter().map(|argument| argument.as_ref().to_owned()).collect();
-    let output = Command::new("gpudebug").args(&arguments).output().map_err(Error::Spawn)?;
+    let output = run_program_until("gpudebug", &arguments, None, deadline, what)?;
     let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     let errors = collect_error_lines(&text);
     if !output.status.success() || !errors.is_empty() {
@@ -464,6 +511,77 @@ fn gpudebug(arguments: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Result<St
     Ok(text)
 }
 
+fn run_program_until(
+    program: &str,
+    arguments: impl IntoIterator<Item = impl AsRef<OsStr>>,
+    stdin_bytes: Option<&[u8]>,
+    deadline: Instant,
+    what: &'static str,
+) -> Result<Output, Error> {
+    if Instant::now() >= deadline {
+        return Err(Error::Timeout(what));
+    }
+    let mut cmd = Command::new(program);
+    cmd.args(arguments).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if stdin_bytes.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
+    let mut child = cmd.spawn().map_err(Error::Spawn)?;
+
+    let stdout_handle = child.stdout.take().map(|mut pipe| {
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|mut pipe| {
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+
+    if let Some(bytes) = stdin_bytes {
+        let Some(mut stdin) = child.stdin.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::Io(io::Error::other("missing child stdin pipe")));
+        };
+        if let Err(err) = stdin.write_all(bytes).and_then(|()| stdin.flush()) {
+            drop(stdin);
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::Io(err));
+        }
+        drop(stdin);
+    }
+
+    let status = loop {
+        match child.try_wait().map_err(Error::Io)? {
+            Some(status) => break status,
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Error::Timeout(what));
+            },
+            None => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                thread::sleep(POLL_INTERVAL.min(remaining));
+            },
+        }
+    };
+
+    let stdout = stdout_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+    let stderr = stderr_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 fn pause(
     deadline: Instant,
     what: &'static str,
@@ -477,11 +595,16 @@ fn pause(
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use serde_json::json;
 
     use crate::profile::{
         Error,
-        session::{collect_error_lines, extract_batch_answers, parse_json_objects, parse_session_id},
+        session::{
+            collect_error_lines, extract_batch_answers, is_profiler_lock_error, parse_json_objects, parse_session_id,
+            run_program_until,
+        },
     };
 
     #[test]
@@ -537,5 +660,16 @@ mod tests {
         let text = "{\"ok\":\"error: inside json\"}\ngpudebug commands> error: unknown node\nerror: failed\n";
         let errors = collect_error_lines(text);
         assert_eq!(errors, vec!["gpudebug commands> error: unknown node", "error: failed"]);
+    }
+
+    #[test]
+    fn enforces_subprocess_timeout_and_detects_profiler_lock() {
+        assert!(is_profiler_lock_error("error: Failed to start GPU profiling session (busy)"));
+        assert!(!is_profiler_lock_error("Profile data collected"));
+
+        let err =
+            run_program_until("sh", ["-c", "sleep 5"], None, Instant::now() + Duration::from_millis(150), "sleep test")
+                .unwrap_err();
+        assert!(matches!(err, Error::Timeout("sleep test")));
     }
 }

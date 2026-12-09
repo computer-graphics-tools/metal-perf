@@ -22,11 +22,13 @@ Best to worst:
 
 ## The protocol `metal-perf ab run` implements
 
-- **Unprivileged thermal & idle pre-gate.** Before running each iteration (unless `--no-telemetry-gate`), `ab run` waits until `AppleSMC` (`TVDG` GPU max <= `--max-gpu-temp`, default `58 °C`), `NSProcessInfo.thermalState == Nominal`, and `IOReport` `GPUPH` active residency `<= 25%` are satisfied, then samples `AppleSMC` + `IOReport` (`PMP0` `DCS BW`/`AGX Mem Latency`, `GPUPH`, `"GPU Energy"`, `GPU_CLTM`) per run into `telemetry.json`.
+- **Built-in sleep prevention.** Both `ab run` and `ab soak` hold an IOKit `PreventUserIdleSystemSleep` assertion for the duration of the benchmark so macOS never sleeps mid-round.
+- **Unprivileged thermal & idle pre-gate (`ab run`).** Before running each iteration (unless `--no-telemetry-gate`), `ab run` waits until `AppleSMC` (`TVDG` GPU max <= `--max-gpu-temp`), `NSProcessInfo.thermalState == Nominal`, `IOReport` `PMP0` DRAM BW `<= 18 GB/s`, and GPU power `<= 1.25 W` / idle residency are satisfied, then samples `AppleSMC` + `IOReport` (`PMP0`, `GPUPH`, `"GPU Energy"`, `GPU_PPM`, `GPU_CLTM`) per run into `telemetry.json`.
+- **Steady-state hot soak (`ab soak`).** Pre-soaks alternating variants back-to-back until `--soak-seconds` (default `90`) and thermal plateau (`|ΔT| <= --plateau-delta-c`, bounded by `--max-soak-seconds`), then executes back-to-back ABBA pairs with `0 s` cooldown and reports sustained latency, paired GPU energy (`mJ`), power (`W`), frequency (`MHz`), `GPU_PPM` budget, and `CLTM` run counts without rejecting on `CLTM`.
 - **Alternating order (ABBA).** Round 1 runs A then B, round 2 runs B then A.
-- **Cooldown before every run** (`--cooldown`, default 20 s).
-- **Discard warm-up rounds** (`--discard`, default 1).
-- **LOC-regularized objective & CLTM auto-invalidator.** Evaluates `J = ms + lambda * max(0, delta_loc)` (`--delta-loc`, `--lambda-ms` default `0.005`, `--min-gain-pct` default `1.0`) in `summary.json`, rejects automatically if any run hits `GPU_CLTM` throttling, and keeps clean deletions (`delta_loc < 0`) down to `-0.2%` parity.
+- **Cooldown before every run** (`ab run --cooldown`, default `15 s`; use `40 s` for heavy LLM workloads).
+- **Discard warm-up rounds** (`--discard`, default `1`).
+- **Scale-invariant LOC regularization, energy (`mJ`), & CLTM gate.** Evaluates `net_gain_pct = gain_pct - lambda_pct * max(0, delta_loc) / 100` (`--delta-loc`, `--lambda-pct` default `0.15`, `--min-gain-pct` default `1.0`) and paired GPU `energy_ratio_geomean` / `energy_gain_pct` in `summary.json`, rejects automatically in cool mode if any kept run hits `GPU_CLTM` throttling (unless `--allow-cltm` or `ab soak`), and keeps clean deletions (`delta_loc < 0`) down to `-0.2%` parity.
 - **Per-round summaries & paired ratios.** Median, tail (`p10`/`p90`), geomean paired ratio, per-round ratios, best-run ratio, and `--json` structured report (`metal-perf ab report`).
 
 Run at least 4 rounds. Ratios within about ±2% with inconsistent per-round signs are noise. When
