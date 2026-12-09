@@ -17,7 +17,7 @@ use serde::Serialize;
 
 pub use crate::telemetry::{
     error::Error,
-    ioreport::{IoReportSampler, TelemetryDelta, is_ready},
+    ioreport::{IoReportSampler, TelemetryDelta, is_gpu_idle, is_ready},
     smc::{SmcClient, SmcSnapshot},
 };
 
@@ -205,15 +205,22 @@ fn unready_reason(
     if telemetry.thermal_state != "Nominal" {
         parts.push(format!("thermal={}", telemetry.thermal_state));
     }
-    match telemetry.ioaccel.device_utilization_pct {
-        Some(u) if u <= 25 => {},
-        Some(u) => parts.push(format!("ioaccel_util={u}%")),
-        None => parts.push("ioaccel_util=unavailable".to_owned()),
-    }
-    if let Some(active) = telemetry.gpu_active_pct
-        && active > 25.0
-    {
-        parts.push(format!("gpu_active={active:.1}%"));
+    if !is_gpu_idle(telemetry) {
+        match telemetry.ioaccel.device_utilization_pct {
+            Some(u) if u <= 25 => {},
+            Some(u) => parts.push(format!("ioaccel_util={u}%")),
+            None => parts.push("ioaccel_util=unavailable".to_owned()),
+        }
+        if let Some(active) = telemetry.gpu_active_pct
+            && active > 25.0
+        {
+            parts.push(format!("gpu_active={active:.1}%"));
+        }
+        if let Some(freq) = telemetry.gpu_freq_mhz
+            && freq > 500.0
+        {
+            parts.push(format!("gpu_freq={freq:.0}MHz"));
+        }
     }
     if telemetry.cltm_throttled {
         parts.push("cltm_throttled=true".to_owned());

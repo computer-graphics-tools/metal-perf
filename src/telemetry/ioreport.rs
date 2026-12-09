@@ -164,13 +164,33 @@ impl TelemetryDelta {
     }
 }
 
+pub fn is_gpu_idle(telemetry: &TelemetryDelta) -> bool {
+    let classic_idle = telemetry.ioaccel.device_utilization_pct.is_some_and(|u| u <= 25)
+        && telemetry.gpu_active_pct.is_none_or(|a| a <= 25.0);
+    if classic_idle {
+        return true;
+    }
+    let Some(power_w) = telemetry.gpu_power_w else {
+        return false;
+    };
+    let Some(freq_mhz) = telemetry.gpu_freq_mhz else {
+        return false;
+    };
+    let peak_mhz = telemetry.p_states.iter().filter_map(|s| s.mhz).fold(0.0f64, f64::max);
+    let scaled_active = if peak_mhz > 0.0 {
+        telemetry.gpu_active_pct.unwrap_or(0.0) * (freq_mhz / peak_mhz)
+    } else {
+        return false;
+    };
+    power_w <= 2.5 && freq_mhz <= 500.0 && scaled_active <= 20.0
+}
+
 pub fn is_ready(
     telemetry: &TelemetryDelta,
     max_gpu_temp: Option<f64>,
 ) -> bool {
     telemetry.thermal_state == "Nominal"
-        && telemetry.ioaccel.device_utilization_pct.is_some_and(|u| u <= 25)
-        && telemetry.gpu_active_pct.is_none_or(|a| a <= 25.0)
+        && is_gpu_idle(telemetry)
         && !telemetry.cltm_throttled
         && max_gpu_temp.is_none_or(|cap| telemetry.gpu_temp_c.is_none_or(|g| g <= cap))
 }
@@ -889,9 +909,9 @@ fn parse_suffix_f64(
 #[cfg(test)]
 mod tests {
     use crate::telemetry::ioreport::{
-        PStateSample, StateEntry, decode_voltage_states_mhz, is_cltm_throttled, parse_state_mhz, resolve_state_mhz,
-        scale_to_mj, summarize_bw_buckets, summarize_mem_latency, summarize_p_states, summarize_pmu_throttle,
-        summarize_ppm_budget,
+        IoAcceleratorStats, PStateSample, StateEntry, TelemetryDelta, decode_voltage_states_mhz, is_cltm_throttled,
+        is_gpu_idle, is_ready, parse_state_mhz, resolve_state_mhz, scale_to_mj, summarize_bw_buckets,
+        summarize_mem_latency, summarize_p_states, summarize_pmu_throttle, summarize_ppm_budget,
     };
 
     #[test]
@@ -1085,5 +1105,78 @@ mod tests {
         ];
         let budget = summarize_ppm_budget(&ppm).unwrap();
         assert!((budget - 77.6).abs() < 1e-6);
+    }
+
+    #[test]
+    fn distinguishes_promotion_p1_idle_from_compute_load() {
+        let p_states = vec![
+            PStateSample {
+                state: "P1".to_owned(),
+                duty_pct: 56.4,
+                residency: 3874,
+                mhz: Some(338.0),
+            },
+            PStateSample {
+                state: "P13".to_owned(),
+                duty_pct: 0.0,
+                residency: 0,
+                mhz: Some(1620.0),
+            },
+        ];
+        let promotion_idle = TelemetryDelta {
+            duration_ms: 300.0,
+            thermal_state: "Nominal".to_owned(),
+            ioaccel: IoAcceleratorStats {
+                device_utilization_pct: Some(45),
+                in_use_system_memory_bytes: None,
+                alloc_system_memory_bytes: None,
+                renderer_utilization_pct: Some(44),
+                tiler_utilization_pct: Some(37),
+            },
+            gpu_active_pct: Some(56.4),
+            gpu_freq_mhz: Some(338.0),
+            gpu_energy_mj: Some(195.0),
+            gpu_power_w: Some(0.65),
+            afr_freq_mhz: Some(1620.0),
+            pwrctrl_state: Some("PERF".to_owned()),
+            cltm_throttled: false,
+            pmu_throttle_reason: None,
+            ppm_budget_pct: Some(84.5),
+            dram_read_gbs: None,
+            dram_write_gbs: None,
+            dram_total_gbs: None,
+            dram_peak_bucket_gbs: None,
+            fabric_total_gbs: None,
+            agx_mem_latency_cycles: None,
+            gpu_temp_c: Some(67.2),
+            dram_temp_c: None,
+            cpu_temp_c: None,
+            ane_temp_c: None,
+            fan_rpm: Vec::new(),
+            system_power_w: None,
+            soc_power_w: None,
+            pcpu_power_w: None,
+            mcpu_power_w: None,
+            dc_in_power_w: None,
+            p_states: p_states.clone(),
+            energy_channels: Vec::new(),
+        };
+        assert!(is_gpu_idle(&promotion_idle));
+        assert!(is_ready(&promotion_idle, Some(72.0)));
+        assert!(!is_ready(&promotion_idle, Some(62.0)));
+
+        let compute_load = TelemetryDelta {
+            ioaccel: IoAcceleratorStats {
+                device_utilization_pct: Some(45),
+                ..promotion_idle.ioaccel.clone()
+            },
+            gpu_active_pct: Some(45.0),
+            gpu_freq_mhz: Some(1470.0),
+            gpu_power_w: Some(25.0),
+            p_states,
+            ..promotion_idle
+        };
+        assert!(!is_gpu_idle(&compute_load));
+        assert!(!is_ready(&compute_load, Some(72.0)));
     }
 }
