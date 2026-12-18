@@ -280,7 +280,7 @@ impl IoReportSampler {
     pub fn open() -> Result<Self, Error> {
         let api = IoReportApi::load()?;
         let mut combined: Option<CfOwned<u8>> = None;
-        for group in ["Energy Model", "GPU Stats", "PMP0"] {
+        for group in ["Energy Model", "GPU Stats", "PMP0", "PMP"] {
             let group_cf = cf_string(group)?;
             // SAFETY: 5-argument `IOReportCopyChannelsInGroup(group, subgroup, 0, 0, 0)` ABI.
             let dict = unsafe { (api.copy_channels_in_group)(group_cf.as_ptr(), std::ptr::null(), 0, 0, 0) };
@@ -314,7 +314,7 @@ impl IoReportSampler {
         }
         let channels = combined.ok_or_else(|| Error::IoReport {
             call: "IOReportCopyChannelsInGroup",
-            detail: "none of Energy Model, GPU Stats, or PMP0 returned any channels".to_owned(),
+            detail: "none of Energy Model, GPU Stats, PMP0, or PMP returned any channels".to_owned(),
         })?;
 
         let mut sub_channels: CfMutableDictionaryRef = std::ptr::null_mut();
@@ -458,21 +458,21 @@ impl IoReportSampler {
                     (Some("GPU Stats"), _, "GPU_PPM", FORMAT_STATE) => {
                         ppm_budget_pct = summarize_ppm_budget(&self.read_channel_states(channel_ptr));
                     },
-                    (Some("PMP0"), Some("DCS BW"), "AMCC RD", FORMAT_STATE) => {
+                    (Some("PMP0" | "PMP"), Some("DCS BW"), "AMCC RD", FORMAT_STATE) => {
                         dram_read_gbs = summarize_bw_buckets(&self.read_channel_states(channel_ptr)).0;
                     },
-                    (Some("PMP0"), Some("DCS BW"), "AMCC WR", FORMAT_STATE) => {
+                    (Some("PMP0" | "PMP"), Some("DCS BW"), "AMCC WR", FORMAT_STATE) => {
                         dram_write_gbs = summarize_bw_buckets(&self.read_channel_states(channel_ptr)).0;
                     },
-                    (Some("PMP0"), Some("DCS BW"), "AMCC RD+WR", FORMAT_STATE) => {
+                    (Some("PMP0" | "PMP"), Some("DCS BW"), "AMCC RD+WR", FORMAT_STATE) => {
                         let (mean, peak) = summarize_bw_buckets(&self.read_channel_states(channel_ptr));
                         dram_total_gbs = mean;
                         dram_peak_bucket_gbs = peak;
                     },
-                    (Some("PMP0"), Some("AFR BW"), "AMCC RD+WR", FORMAT_STATE) => {
+                    (Some("PMP0" | "PMP"), Some("AFR BW"), "AMCC RD+WR", FORMAT_STATE) => {
                         fabric_total_gbs = summarize_bw_buckets(&self.read_channel_states(channel_ptr)).0;
                     },
-                    (Some("PMP0"), Some("AGX"), "Mem Latency", FORMAT_STATE) => {
+                    (Some("PMP0" | "PMP"), Some("AGX"), "Mem Latency", FORMAT_STATE) => {
                         agx_mem_latency_cycles = summarize_mem_latency(&self.read_channel_states(channel_ptr));
                     },
                     _ => {},
@@ -860,18 +860,22 @@ pub fn summarize_bw_buckets(entries: &[StateEntry]) -> (Option<f64>, Option<f64>
     let mut total_residency = 0u64;
     let mut weighted_sum = 0.0;
     let mut peak_gbs = 0.0f64;
+    let mut previous_upper = None;
 
-    for (idx, entry) in entries.iter().enumerate() {
+    for entry in entries {
         let Some(upper) = parse_suffix_f64(&entry.name, "GB/s") else {
             continue;
         };
+        if !upper.is_finite() || upper < 0.0 || previous_upper.is_some_and(|lower| lower >= upper) {
+            return (None, None);
+        }
         total_residency += entry.residency;
-        // Bucket 0 (`32GB/s`) absorbs idle `[0..32]` time; attribute active bandwidth to bins `i >= 1`.
-        if idx >= 1 {
-            weighted_sum += (upper - 16.0) * (entry.residency as f64);
-            if entry.residency > 0 {
-                peak_gbs = peak_gbs.max(upper);
-            }
+        // The lowest bucket includes idle time. The remaining bounds vary by chip.
+        if let Some(lower) = previous_upper.replace(upper)
+            && entry.residency > 0
+        {
+            weighted_sum += (lower + upper) * 0.5 * entry.residency as f64;
+            peak_gbs = upper;
         }
     }
 
@@ -983,43 +987,19 @@ mod tests {
     }
 
     #[test]
-    fn computes_pmp0_bw_buckets_and_idle_bin_exclusion() {
-        let active_entries = [
-            StateEntry {
-                name: "  32GB/s".to_owned(),
-                residency: 500,
-                duty_pct: Some(50.0),
-            },
-            StateEntry {
-                name: "  64GB/s".to_owned(),
-                residency: 300,
-                duty_pct: Some(30.0),
-            },
-            StateEntry {
-                name: " 576GB/s".to_owned(),
-                residency: 200,
-                duty_pct: Some(20.0),
-            },
-        ];
-        let (mean, peak) = summarize_bw_buckets(&active_entries);
-        assert!((mean.unwrap() - 126.4).abs() < 1e-6);
-        assert!((peak.unwrap() - 576.0).abs() < 1e-6);
-
-        let idle_only = [
-            StateEntry {
-                name: "  32GB/s".to_owned(),
-                residency: 1000,
-                duty_pct: Some(100.0),
-            },
-            StateEntry {
-                name: " 576GB/s".to_owned(),
-                residency: 0,
-                duty_pct: Some(0.0),
-            },
-        ];
-        let (idle_mean, idle_peak) = summarize_bw_buckets(&idle_only);
-        assert_eq!(idle_mean, Some(0.0));
-        assert_eq!(idle_peak, Some(0.0));
+    fn computes_pmp_bandwidth_from_adjacent_bounds() {
+        let bin = |upper: u32, residency| StateEntry {
+            name: format!("{upper:4}GB/s"),
+            residency,
+            duty_pct: None,
+        };
+        let wide = [bin(32, 500), bin(64, 300), bin(544, 0), bin(576, 200)];
+        let narrow = [bin(4, 500), bin(8, 300), bin(12, 200)];
+        assert_eq!(summarize_bw_buckets(&wide), (Some(126.4), Some(576.0)));
+        assert_eq!(summarize_bw_buckets(&narrow), (Some(3.8), Some(12.0)));
+        assert_eq!(summarize_bw_buckets(&[bin(32, 1000), bin(64, 0)]), (Some(0.0), Some(0.0)));
+        assert_eq!(summarize_bw_buckets(&[bin(4, 0), bin(8, 0)]), (None, None));
+        assert_eq!(summarize_bw_buckets(&[bin(8, 1), bin(4, 1)]), (None, None));
     }
 
     #[test]
