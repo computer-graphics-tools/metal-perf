@@ -1,5 +1,6 @@
 use std::{
-    collections::{HashMap, HashSet},
+    cmp::Reverse,
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     str::FromStr,
@@ -9,7 +10,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::profile::Error;
+use crate::profile::{Error, child_names};
 
 const SPLIT_TOLERANCE_NS: i64 = 50;
 const GIB_TO_GB: f64 = 1.073_741_824;
@@ -50,21 +51,18 @@ pub struct ShaderTimeline {
     pub intervals: Vec<Interval>,
 }
 
-impl ShaderTimeline {
-    pub fn merged_intervals(&self) -> Vec<Interval> {
-        let mut ordered = self.intervals.clone();
-        ordered.sort_by_key(|interval| interval.begin_ns);
-        let mut merged: Vec<Interval> = Vec::with_capacity(ordered.len());
-        for interval in ordered {
-            match merged.last_mut() {
-                Some(last) if (interval.begin_ns - last.end_ns).abs() < SPLIT_TOLERANCE_NS => {
-                    last.end_ns = interval.end_ns;
-                },
-                _ => merged.push(interval),
-            }
+fn merged_intervals(intervals: &mut [Interval]) -> Vec<Interval> {
+    intervals.sort_by_key(|interval| interval.begin_ns);
+    let mut merged: Vec<Interval> = Vec::with_capacity(intervals.len());
+    for &interval in intervals.iter() {
+        match merged.last_mut() {
+            Some(last) if (interval.begin_ns - last.end_ns).abs() < SPLIT_TOLERANCE_NS => {
+                last.end_ns = interval.end_ns;
+            },
+            _ => merged.push(interval),
         }
-        merged
     }
+    merged
 }
 
 #[derive(Clone, Debug)]
@@ -151,6 +149,28 @@ pub struct EncoderShadersEntry {
     pub ids: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shaders: Option<Vec<String>>,
+}
+
+impl EncoderShadersEntry {
+    pub fn from_listing(
+        index: usize,
+        encoder: &str,
+        listing: Option<&Value>,
+    ) -> Self {
+        // The encoder's compN IDs restart at zero. Read the names from that same listing.
+        let names: Vec<String> = listing
+            .and_then(|row| row["children"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["values"][0]["value"].as_str().map(str::to_owned))
+            .collect();
+        Self {
+            index: Some(index),
+            encoder: encoder.to_owned(),
+            ids: Some(listing.map(child_names).unwrap_or_default()),
+            shaders: (!names.is_empty()).then_some(names),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -362,12 +382,6 @@ pub struct ProfileDirectory {
     compiler_statistics: HashMap<String, Value>,
 }
 
-struct TimelineItem {
-    timeline_id: String,
-    shader: String,
-    intervals: Vec<Interval>,
-}
-
 impl ProfileDirectory {
     pub fn load(path: &Path) -> Result<Self, Error> {
         let encoders_path = path.join("timeline_encoders.json");
@@ -389,22 +403,14 @@ impl ProfileDirectory {
             encoders[index].overlap_before_ns = (delta < 0).then_some(-delta);
         }
 
-        let mut timelines = Vec::new();
-        let mut saw_shader_file = false;
+        let mut timelines: Vec<ShaderTimeline> = Vec::new();
         for entry in list_directory(path)? {
             let file_name = entry.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            if let Some(stem) = file_name.strip_prefix("shader__").and_then(|rest| rest.strip_suffix(".json")) {
-                saw_shader_file = true;
-                let timeline: ShaderTimeline = read_json(&entry)?;
-                let intervals = timeline.merged_intervals();
-                timelines.push(TimelineItem {
-                    timeline_id: stem.to_owned(),
-                    shader: timeline.name,
-                    intervals,
-                });
+            if file_name.starts_with("shader__") && file_name.ends_with(".json") {
+                timelines.push(read_json(&entry)?);
             }
         }
-        if !saw_shader_file {
+        if timelines.is_empty() {
             return Err(Error::NoShaders(path.to_owned()));
         }
 
@@ -415,9 +421,9 @@ impl ProfileDirectory {
         } else {
             let mut intervals: Vec<ShaderInterval> = timelines
                 .into_iter()
-                .flat_map(|item| {
-                    let shader = item.shader;
-                    item.intervals.into_iter().map(move |interval| ShaderInterval {
+                .flat_map(|mut item| {
+                    let shader = item.name;
+                    merged_intervals(&mut item.intervals).into_iter().map(move |interval| ShaderInterval {
                         begin_ns: interval.begin_ns,
                         end_ns: interval.end_ns,
                         shader: shader.clone(),
@@ -524,7 +530,7 @@ impl ProfileDirectory {
 
 fn align_with_encoder_shaders(
     encoders: &[Encoder],
-    timelines: &[TimelineItem],
+    timelines: &[ShaderTimeline],
     entries: &[EncoderShadersEntry],
 ) -> Vec<Vec<ShaderInterval>> {
     let mut segments = vec![Vec::new(); encoders.len()];
@@ -536,82 +542,66 @@ fn align_with_encoder_shaders(
         entries.iter().filter_map(|entry| entry.index.map(|index| (index, entry))).collect();
     let entry_by_name: HashMap<&str, &EncoderShadersEntry> =
         entries.iter().map(|entry| (entry.encoder.as_str(), entry)).collect();
-    let positional_fallback = entries.len() == encoders.len();
-    let allowed: Vec<(HashSet<&str>, HashSet<&str>)> = encoders
+    let listings: Vec<_> = encoders
         .iter()
         .enumerate()
         .map(|(index, encoder)| {
-            let entry = entry_by_index
+            entry_by_index
                 .get(&index)
                 .copied()
                 .or_else(|| entry_by_name.get(encoder.name.as_str()).copied())
-                .or_else(|| positional_fallback.then(|| entries.get(index)).flatten());
-            entry.map_or_else(
-                || (HashSet::new(), HashSet::new()),
-                |entry| {
-                    let ids: HashSet<&str> = entry.ids.iter().flatten().map(String::as_str).collect();
-                    let shaders: HashSet<&str> = entry.shaders.iter().flatten().map(String::as_str).collect();
-                    (ids, shaders)
-                },
-            )
+                .or_else(|| (entries.len() == encoders.len()).then(|| &entries[index]))
         })
         .collect();
 
-    let matches_encoder = |index: usize, item: &TimelineItem| -> bool {
-        let (ids, shaders) = &allowed[index];
-        ids.contains(item.timeline_id.as_str()) || shaders.contains(item.shader.as_str())
-    };
-
-    let anchor = (0..encoders.len()).find_map(|index| {
-        let earliest = timelines
-            .iter()
-            .filter(|item| matches_encoder(index, item))
-            .flat_map(|item| item.intervals.iter().map(|interval| interval.begin_ns))
-            .min()?;
-        Some((index, earliest))
-    });
-    let Some((anchor_index, earliest_begin_ns)) = anchor else {
+    let Some(first) = timelines.iter().flat_map(|item| &item.intervals).map(|span| span.begin_ns).min() else {
         return segments;
     };
-    let global_offset = encoders[anchor_index].begin_ns - earliest_begin_ns;
+    // Keep absolute multi-encoder timestamps. Older captures may use a separate shader clock.
+    let offset = if encoders.len() > 1 && encoders.iter().any(|enc| (enc.begin_ns..enc.end_ns).contains(&first)) {
+        0
+    } else {
+        let anchor = listings.iter().position(|entry| {
+            entry.is_some_and(|entry| {
+                entry.ids.as_ref().is_some_and(|ids| !ids.is_empty())
+                    || entry.shaders.as_ref().is_some_and(|names| !names.is_empty())
+            })
+        });
+        encoders[anchor.unwrap_or(0)].begin_ns - first
+    };
 
-    for item in timelines {
-        let candidates: Vec<usize> = (0..encoders.len()).filter(|&index| matches_encoder(index, item)).collect();
-        if candidates.is_empty() {
-            continue;
-        }
-        for interval in &item.intervals {
-            let shifted_begin = interval.begin_ns + global_offset;
-            let shifted_end = interval.end_ns + global_offset;
-            let target = if candidates.len() == 1 {
-                candidates[0]
-            } else {
-                let mid = shifted_begin + (shifted_end - shifted_begin) / 2;
-                *candidates
-                    .iter()
-                    .max_by(|&&left, &&right| {
-                        let left_enc = &encoders[left];
-                        let right_enc = &encoders[right];
-                        let left_overlap =
-                            (shifted_end.min(left_enc.end_ns) - shifted_begin.max(left_enc.begin_ns)).max(0);
-                        let right_overlap =
-                            (shifted_end.min(right_enc.end_ns) - shifted_begin.max(right_enc.begin_ns)).max(0);
-                        let left_mid_dist =
-                            (mid - (left_enc.begin_ns + (left_enc.end_ns - left_enc.begin_ns) / 2)).abs();
-                        let right_mid_dist =
-                            (mid - (right_enc.begin_ns + (right_enc.end_ns - right_enc.begin_ns) / 2)).abs();
-                        left_overlap.cmp(&right_overlap).then_with(|| right_mid_dist.cmp(&left_mid_dist))
-                    })
-                    .unwrap_or(&candidates[0])
-            };
-            segments[target].push(ShaderInterval {
-                begin_ns: shifted_begin,
-                end_ns: shifted_end,
-                shader: item.shader.clone(),
+    for timeline in timelines {
+        // Old profiles derived names from local IDs. Use names only to break ties between overlapping windows.
+        let named: Vec<_> = listings
+            .iter()
+            .map(|entry| entry.and_then(|e| e.shaders.as_ref()).is_some_and(|names| names.contains(&timeline.name)))
+            .collect();
+        let mut windows = vec![Vec::new(); encoders.len()];
+        for interval in &timeline.intervals {
+            let begin_ns = interval.begin_ns + offset;
+            let end_ns = interval.end_ns + offset;
+            let mid = begin_ns + (end_ns - begin_ns) / 2;
+            let target = encoders.iter().enumerate().max_by_key(|&(index, enc)| {
+                // A zero-duration event still belongs to one half-open encoder window.
+                let overlap = end_ns.max(begin_ns + 1).min(enc.end_ns) - begin_ns.max(enc.begin_ns);
+                let center = enc.begin_ns + (enc.end_ns - enc.begin_ns) / 2;
+                (overlap, named[index], Reverse(mid.abs_diff(center)))
             });
+            if let Some((index, _)) = target {
+                windows[index].push(Interval {
+                    begin_ns,
+                    end_ns,
+                });
+            }
+        }
+        for (segment, mut intervals) in segments.iter_mut().zip(windows) {
+            segment.extend(merged_intervals(&mut intervals).into_iter().map(|interval| ShaderInterval {
+                begin_ns: interval.begin_ns,
+                end_ns: interval.end_ns,
+                shader: timeline.name.clone(),
+            }));
         }
     }
-
     for segment in &mut segments {
         segment.sort_by_key(|interval| interval.begin_ns);
     }
@@ -666,8 +656,8 @@ mod tests {
     use serde_json::json;
 
     use crate::profile::directory::{
-        CausalDiagnosis, CounterSample, CounterSeries, Interval, ProfileDirectory, ShaderInterval, ShaderTimeline,
-        split_at_largest_gaps,
+        CausalDiagnosis, CounterSample, CounterSeries, Encoder, EncoderShadersEntry, Interval, ProfileDirectory,
+        ShaderInterval, ShaderTimeline, align_with_encoder_shaders, merged_intervals, split_at_largest_gaps,
     };
 
     fn series(
@@ -704,25 +694,22 @@ mod tests {
 
     #[test]
     fn merges_intervals_less_than_50_ns_apart() {
-        let timeline = ShaderTimeline {
-            name: "kernel".to_owned(),
-            intervals: vec![
-                Interval {
-                    begin_ns: 1000,
-                    end_ns: 1500,
-                },
-                Interval {
-                    begin_ns: 0,
-                    end_ns: 400,
-                },
-                Interval {
-                    begin_ns: 420,
-                    end_ns: 900,
-                },
-            ],
-        };
+        let mut intervals = [
+            Interval {
+                begin_ns: 1000,
+                end_ns: 1500,
+            },
+            Interval {
+                begin_ns: 0,
+                end_ns: 400,
+            },
+            Interval {
+                begin_ns: 420,
+                end_ns: 900,
+            },
+        ];
         assert_eq!(
-            timeline.merged_intervals(),
+            merged_intervals(&mut intervals),
             vec![
                 Interval {
                     begin_ns: 0,
@@ -867,6 +854,38 @@ mod tests {
     }
 
     #[test]
+    fn keeps_intervals_separate_across_encoders_and_same_named_timelines() {
+        let encoders = [(0, 100), (100, 200), (100, 200)].map(|(begin_ns, end_ns)| Encoder {
+            name: "compute".to_owned(),
+            begin_ns,
+            end_ns,
+            kick_idle_gap_before_ns: None,
+            overlap_before_ns: None,
+        });
+        let entries = [(0, "gemm"), (1, "gemm"), (2, "other")].map(|(index, name)| {
+            let listing = json!({ "children": [{ "name": "comp0", "values": [{"value": name}] }] });
+            EncoderShadersEntry::from_listing(index, "compute", Some(&listing))
+        });
+        let timelines = [vec![(70, 100), (100, 120)], vec![(120, 150)]].map(|spans| ShaderTimeline {
+            name: "gemm".to_owned(),
+            intervals: spans
+                .into_iter()
+                .map(|(begin_ns, end_ns)| Interval {
+                    begin_ns,
+                    end_ns,
+                })
+                .collect(),
+        });
+        let segments = align_with_encoder_shaders(&encoders, &timelines, &entries);
+        assert_eq!(segments[0].len(), 1);
+        assert_eq!(segments[0][0].begin_ns, 70);
+        assert_eq!(segments[1].len(), 2);
+        assert_eq!(segments[1][0].begin_ns, 100);
+        assert_eq!(segments[1][1].begin_ns, 120);
+        assert!(segments[2].is_empty());
+    }
+
+    #[test]
     fn aligns_empty_encoder_without_shifting_subsequent_encoders() {
         let root: PathBuf = std::env::temp_dir().join(format!("metal-perf-test-align-{}", process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -890,7 +909,7 @@ mod tests {
             serde_json::to_vec(&json!([
                 { "encoder": "enc0", "ids": ["comp0"], "shaders": ["k0"] },
                 { "encoder": "enc1", "ids": [], "shaders": [] },
-                { "encoder": "enc2", "ids": ["comp1"], "shaders": ["k2"] }
+                { "encoder": "enc2", "ids": ["comp0"], "shaders": ["k0"] }
             ]))
             .unwrap(),
         )
@@ -907,7 +926,7 @@ mod tests {
         .unwrap();
 
         fs::write(
-            root.join("shader__comp1.json"),
+            root.join("shader__comp50.json"),
             serde_json::to_vec(&json!({
                 "name": "k2",
                 "intervals": [{ "begin_ns": 1_072_000, "end_ns": 1_118_000 }]

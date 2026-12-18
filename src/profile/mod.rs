@@ -216,17 +216,10 @@ impl ProfileArgs {
 
         let timeline_names = child_names(&timeline_shaders);
         eprintln!("fetching {} shader timelines", timeline_names.len());
-        let mut comp_to_shader = HashMap::new();
         for name in &timeline_names {
             let destination = self.out.join(format!("shader__{name}.json"));
             if !destination.exists() {
                 session.fetch(&["performance", "timeline", "shaders"], name, &destination)?;
-            }
-            if let Ok(bytes) = fs::read(&destination)
-                && let Ok(parsed) = serde_json::from_slice::<Value>(&bytes)
-                && let Some(shader_name) = parsed["name"].as_str()
-            {
-                comp_to_shader.insert(name.clone(), shader_name.to_owned());
             }
         }
 
@@ -242,16 +235,7 @@ impl ProfileArgs {
             .iter()
             .zip(encoder_listings)
             .enumerate()
-            .map(|(index, (encoder, listing))| {
-                let ids = listing.as_ref().map(child_names).unwrap_or_default();
-                let shader_names: Vec<String> = ids.iter().filter_map(|id| comp_to_shader.get(id).cloned()).collect();
-                EncoderShadersEntry {
-                    index: Some(index),
-                    encoder: encoder.clone(),
-                    ids: Some(ids),
-                    shaders: (!shader_names.is_empty()).then_some(shader_names),
-                }
-            })
+            .map(|(index, (encoder, listing))| EncoderShadersEntry::from_listing(index, encoder, listing.as_ref()))
             .collect();
         let encoder_shaders_value = serde_json::to_value(&encoder_shaders)?;
         write_json(&self.out.join("encoder_shaders.json"), &encoder_shaders_value)?;
