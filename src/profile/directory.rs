@@ -209,6 +209,7 @@ impl CausalDiagnosis {
         let mut read_bw_gbs = None;
         let mut write_bw_gbs = None;
         let mut stack_spill_read_gbs = None;
+        let mut stack_read_pct = None;
         let mut occupancy_pct = None;
         let mut omu_target_pct = None;
         let mut nax_utilization_pct = None;
@@ -230,6 +231,9 @@ impl CausalDiagnosis {
                 "gpu_read_bandwidth" => read_bw_gbs = Some(to_si_gbs(mean, unit)),
                 "gpu_write_bandwidth" => write_bw_gbs = Some(to_si_gbs(mean, unit)),
                 "stack_l1_read_bandwidth" => stack_spill_read_gbs = Some(to_si_gbs(mean, unit)),
+                "stack_l1_read_accesses" if unit == Some("Percentage of Total L1 Read Accesses") => {
+                    stack_read_pct = Some(mean);
+                },
                 "kernel_occupancy" => occupancy_pct = Some(mean),
                 "occupancy_manager_target" => omu_target_pct = Some(mean),
                 "neural_accelerator_utilization" => nax_utilization_pct = Some(mean),
@@ -296,18 +300,23 @@ impl CausalDiagnosis {
             primary_limiter,
             causal_action: "",
         };
-        diagnosis.causal_action = diagnosis.decide_causal_action();
+        diagnosis.causal_action = diagnosis.decide_causal_action(stack_read_pct);
         diagnosis
     }
 
-    fn decide_causal_action(&self) -> &'static str {
+    fn decide_causal_action(
+        &self,
+        stack_read_pct: Option<f64>,
+    ) -> &'static str {
         if self.aliased {
             return "aliased_inspect_dispatches";
         }
         if self.bw_saturated {
             return "roofline_saturated_reduce_bytes";
         }
-        if self.stack_spill_read_gbs.is_some_and(|bw| bw > 0.0) {
+        // Even kernels with no ordinary spills can read the stack. Keep the measured
+        // bandwidth but don't rank sub-1% L1 traffic ahead of the other limiters.
+        if self.stack_spill_read_gbs.is_some_and(|bw| bw > 0.0) && stack_read_pct.is_none_or(|pct| pct >= 1.0) {
             return "eliminate_stack_spills";
         }
         let omu_throttled = self.omu_target_pct.is_some_and(|target| target < 100.0)
@@ -796,8 +805,8 @@ mod tests {
     }
 
     #[test]
-    fn prioritizes_nonzero_stack_spills_over_other_limiters() {
-        let counters = vec![
+    fn ranks_stack_reads_by_their_share_of_l1_accesses() {
+        let mut counters = vec![
             (
                 "bandwidth/gpu_read_bandwidth".to_owned(),
                 series(Some("GiB / Second"), &[(10.0, 40.0), (30.0, 40.0), (50.0, 40.0)]),
@@ -825,6 +834,16 @@ mod tests {
         assert!(!diag.bw_saturated);
         assert!(diag.stack_spill_read_gbs.is_some_and(|bw| bw > 0.0));
         assert_eq!(diag.causal_action, "eliminate_stack_spills");
+        for (share, expected) in [(0.00554, "reduce_register_pressure"), (1.0, "eliminate_stack_spills")] {
+            counters.push((
+                "l1_cache_reads/stack_l1_read_accesses".to_owned(),
+                series(Some("Percentage of Total L1 Read Accesses"), &[(10.0, share), (30.0, share), (50.0, share)]),
+            ));
+            let measured = CausalDiagnosis::analyze(&[(0.0, 80_000.0)], &counters, Some(500.0));
+            assert_eq!(measured.stack_spill_read_gbs, diag.stack_spill_read_gbs);
+            assert_eq!(measured.causal_action, expected);
+            counters.pop();
+        }
     }
 
     #[test]
