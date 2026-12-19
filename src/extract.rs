@@ -7,6 +7,8 @@ use std::{
 use clap::Args;
 use serde::Serialize;
 
+use crate::{dwarf, gpu_binary::GpuBinary};
+
 const GPU_MACH_O_MAGIC: &[u8] = &[0xCF, 0xFA, 0xED, 0xFE, 0x13, 0x00, 0x00, 0x01];
 
 #[derive(Debug, thiserror::Error)]
@@ -27,6 +29,8 @@ pub enum Error {
     CacheDirectory(#[source] io::Error),
     #[error("no Metal shader cache under {0}; run the workload first or pass --cache")]
     NoCache(PathBuf),
+    #[error(transparent)]
+    DebugInfo(#[from] dwarf::Error),
     #[error("failed to serialize JSON output")]
     Json(#[from] serde_json::Error),
 }
@@ -39,7 +43,7 @@ pub struct ExtractArgs {
     /// Substring that must also appear in the binary, such as a source path or build hash
     #[arg(long)]
     path: Option<String>,
-    /// Keep only binaries that carry a DWARF line table
+    /// Require a DWARF line table and a matching kernel with code
     #[arg(long)]
     require_debug: bool,
     /// Metal cache directory [default: the largest one under $(getconf DARWIN_USER_CACHE_DIR)com.apple.metal]
@@ -81,7 +85,6 @@ impl ExtractArgs {
             source,
         })?;
         let path_bytes = self.path.as_deref().map(str::as_bytes);
-        let debug_line = b"__debug_line";
 
         let mut binaries = Vec::new();
         for data_path in function_archives(&cache)? {
@@ -93,12 +96,20 @@ impl ExtractArgs {
             let starts = find_subslice_offsets(&data, GPU_MACH_O_MAGIC);
             for (index, &start) in starts.iter().enumerate() {
                 let binary = &data[start..starts.get(index + 1).copied().unwrap_or(data.len())];
-                if path_bytes.is_some_and(|needle| !contains_subslice(binary, needle))
-                    || (self.require_debug && !contains_subslice(binary, debug_line))
-                {
+                if path_bytes.is_some_and(|needle| !contains_subslice(binary, needle)) {
                     continue;
                 }
-                let Some(name) = self.names.iter().find(|name| contains_subslice(binary, name.as_bytes())) else {
+                let mut matched = self.names.iter().find(|name| contains_subslice(binary, name.as_bytes()));
+                // The bytes before the next Mach-O can include metadata for other kernels.
+                if self.require_debug && matched.is_some() {
+                    let gpu = match GpuBinary::parse(binary) {
+                        Err(dwarf::Error::NoLineTable) => continue,
+                        result => result?,
+                    };
+                    let kernels = gpu.inline_bytes()?.kernels;
+                    matched = self.names.iter().find(|query| kernels.iter().any(|(kernel, _)| kernel.contains(*query)));
+                }
+                let Some(name) = matched else {
                     continue;
                 };
                 let target = self.out.join(format!("{}__{archive}_{start:x}.bin", file_safe(name)));
