@@ -1,6 +1,6 @@
 use std::{
     cmp::Reverse,
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs,
     path::{Path, PathBuf},
     str::FromStr,
@@ -10,7 +10,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::profile::{Error, child_names};
+use crate::profile::{Error, ShaderSummaryReport, child_names};
 
 const SPLIT_TOLERANCE_NS: i64 = 50;
 const GIB_TO_GB: f64 = 1.073_741_824;
@@ -70,6 +70,7 @@ pub struct ShaderInterval {
     pub begin_ns: i64,
     pub end_ns: i64,
     pub shader: String,
+    timeline: usize,
 }
 
 #[derive(Deserialize)]
@@ -388,7 +389,7 @@ pub struct ProfileDirectory {
     encoders: Vec<Encoder>,
     segments: Vec<Vec<ShaderInterval>>,
     aligned_to_encoder_time: bool,
-    compiler_statistics: HashMap<String, Value>,
+    compiler_statistics: Vec<Option<Value>>,
 }
 
 impl ProfileDirectory {
@@ -413,9 +414,12 @@ impl ProfileDirectory {
         }
 
         let mut timelines: Vec<ShaderTimeline> = Vec::new();
+        let mut ids = Vec::new();
         for entry in list_directory(path)? {
-            let file_name = entry.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            if file_name.starts_with("shader__") && file_name.ends_with(".json") {
+            if entry.extension().is_some_and(|ext| ext == "json")
+                && let Some(id) = entry.file_stem().and_then(|s| s.to_str()).and_then(|s| s.strip_prefix("shader__"))
+            {
+                ids.push(id.to_owned());
                 timelines.push(read_json(&entry)?);
             }
         }
@@ -423,6 +427,7 @@ impl ProfileDirectory {
             return Err(Error::NoShaders(path.to_owned()));
         }
 
+        let compiler_statistics = timeline_statistics(path, &ids, &timelines)?;
         let encoder_shaders_path = path.join("encoder_shaders.json");
         let (segments, aligned_to_encoder_time) = if encoder_shaders_path.exists() {
             let entries: Vec<EncoderShadersEntry> = read_json(&encoder_shaders_path)?;
@@ -430,12 +435,14 @@ impl ProfileDirectory {
         } else {
             let mut intervals: Vec<ShaderInterval> = timelines
                 .into_iter()
-                .flat_map(|mut item| {
+                .enumerate()
+                .flat_map(|(timeline, mut item)| {
                     let shader = item.name;
                     merged_intervals(&mut item.intervals).into_iter().map(move |interval| ShaderInterval {
                         begin_ns: interval.begin_ns,
                         end_ns: interval.end_ns,
                         shader: shader.clone(),
+                        timeline,
                     })
                 })
                 .collect();
@@ -445,17 +452,6 @@ impl ProfileDirectory {
             intervals.sort_by_key(|interval| interval.begin_ns);
             (split_at_largest_gaps(intervals, encoders.len()), false)
         };
-
-        let statistics_path = path.join("compiler_statistics.json");
-        let mut compiler_statistics = HashMap::new();
-        if statistics_path.exists() {
-            let rows: Value = read_json(&statistics_path)?;
-            for row in rows.as_array().into_iter().flatten() {
-                if let Some(shader) = row["shader"].as_str() {
-                    compiler_statistics.entry(shader.to_owned()).or_insert_with(|| row["statistics"].clone());
-                }
-            }
-        }
 
         Ok(Self {
             path: path.to_owned(),
@@ -481,11 +477,28 @@ impl ProfileDirectory {
         self.encoders.len()
     }
 
-    pub fn compiler_statistics(
-        &self,
-        shader: &str,
-    ) -> Option<&Value> {
-        self.compiler_statistics.get(shader)
+    pub fn shader_summaries<'a>(
+        &'a self,
+        segment: &'a [ShaderInterval],
+        busy: i64,
+    ) -> Vec<ShaderSummaryReport<'a>> {
+        let mut totals = BTreeMap::new();
+        for interval in segment {
+            let entry = totals.entry(interval.timeline).or_insert_with(|| ShaderSummaryReport {
+                shader: &interval.shader,
+                compiler_statistics: self.compiler_statistics[interval.timeline].as_ref(),
+                ..Default::default()
+            });
+            entry.intervals += 1;
+            entry.total_ns += interval.end_ns - interval.begin_ns;
+        }
+        let mut shaders: Vec<_> = totals.into_values().collect();
+        for shader in &mut shaders {
+            shader.mean_interval_us = shader.total_ns as f64 / shader.intervals as f64 / 1e3;
+            shader.share_pct = 100.0 * shader.total_ns as f64 / busy.max(1) as f64;
+        }
+        shaders.sort_by_key(|shader| (Reverse(shader.total_ns), shader.shader));
+        shaders
     }
 
     pub fn encoder_spans(
@@ -537,6 +550,68 @@ impl ProfileDirectory {
     }
 }
 
+fn pipeline_key(row: &Value) -> Option<(&str, &str)> {
+    let values = &row["values"];
+    Some((values[0]["value"].as_str()?, values[1]["value"].as_str()?))
+}
+
+fn timeline_statistics(
+    path: &Path,
+    ids: &[String],
+    timelines: &[ShaderTimeline],
+) -> Result<Vec<Option<Value>>, Error> {
+    let stats_path = path.join("compiler_statistics.json");
+    if !stats_path.exists() {
+        return Ok(vec![None; ids.len()]);
+    }
+    let stats: Vec<Value> = read_json(&stats_path)?;
+    let listing = |name: &str| {
+        let file = path.join(name);
+        if file.exists() {
+            read_json(&file)
+        } else {
+            Ok(Value::Null)
+        }
+    };
+    // gpudebug orders the compiler list by cost and the timeline by start time.
+    // The local compN labels can differ for the same pipeline.
+    let compiled = listing("shaders.json")?;
+    let timed = listing("timeline_shaders.json")?;
+    let mut by_pipeline = HashMap::new();
+    let rows = compiled["children"].as_array().into_iter().flatten().filter(|row| row["name"].is_string());
+    for (index, row) in rows.enumerate() {
+        if let Some(key) = pipeline_key(row) {
+            by_pipeline.entry(key).and_modify(|slot| *slot = None).or_insert(stats.get(index));
+        }
+    }
+    let mut by_id = HashMap::new();
+    for row in timed["children"].as_array().into_iter().flatten() {
+        if let (Some(id), Some(key)) = (row["name"].as_str(), pipeline_key(row)) {
+            by_id.insert(id, key);
+        }
+    }
+    Ok(ids
+        .iter()
+        .zip(timelines)
+        .map(|(id, timeline)| {
+            let row = if let Some(key) = by_id.get(id.as_str()) {
+                by_pipeline.get(key).copied().flatten()?
+            } else {
+                if timelines.iter().filter(|other| other.name == timeline.name).count() != 1 {
+                    return None;
+                }
+                let mut matches = stats.iter().filter(|row| row["shader"] == timeline.name);
+                let row = matches.next()?;
+                if matches.next().is_some() {
+                    return None;
+                }
+                row
+            };
+            (row["shader"] == timeline.name).then(|| row["statistics"].clone())
+        })
+        .collect())
+}
+
 fn align_with_encoder_shaders(
     encoders: &[Encoder],
     timelines: &[ShaderTimeline],
@@ -579,7 +654,7 @@ fn align_with_encoder_shaders(
         encoders[anchor.unwrap_or(0)].begin_ns - first
     };
 
-    for timeline in timelines {
+    for (index, timeline) in timelines.iter().enumerate() {
         // Old profiles derived names from local IDs. Use names only to break ties between overlapping windows.
         let named: Vec<_> = listings
             .iter()
@@ -608,6 +683,7 @@ fn align_with_encoder_shaders(
                 begin_ns: interval.begin_ns,
                 end_ns: interval.end_ns,
                 shader: timeline.name.clone(),
+                timeline: index,
             }));
         }
     }
@@ -693,6 +769,7 @@ mod tests {
                 begin_ns,
                 end_ns,
                 shader: shader.clone(),
+                timeline: 0,
             })
             .to_vec();
         let segments = split_at_largest_gaps(intervals, 3);
@@ -901,6 +978,7 @@ mod tests {
         assert_eq!(segments[1].len(), 2);
         assert_eq!(segments[1][0].begin_ns, 100);
         assert_eq!(segments[1][1].begin_ns, 120);
+        assert_ne!(segments[1][0].timeline, segments[1][1].timeline);
         assert!(segments[2].is_empty());
     }
 
@@ -954,13 +1032,33 @@ mod tests {
         )
         .unwrap();
 
+        let pipeline = |name, state| json!({ "name": name, "values": [{"value": "k0"}, {"value": state}] });
+        for (file, rows) in [
+            ("timeline_shaders.json", [pipeline("comp0", "@cps0"), pipeline("comp1", "@cps1")]),
+            ("shaders.json", [pipeline("comp0", "@cps1"), pipeline("comp1", "@cps0")]),
+        ] {
+            fs::write(root.join(file), json!({"children": rows}).to_string()).unwrap();
+        }
+        fs::write(
+            root.join("shader__comp1.json"),
+            r#"{"name":"k0","intervals":[{"begin_ns":1035000,"end_ns":1039000}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("compiler_statistics.json"),
+            r#"[{"shader":"k0","statistics":{"regs":90}},{"shader":"k0","statistics":{"regs":96}}]"#,
+        )
+        .unwrap();
         let dir = ProfileDirectory::load(&root).unwrap();
         let _ = fs::remove_dir_all(&root);
 
         assert_eq!(dir.encoder_count(), 3);
         assert_eq!(dir.encoder(1).unwrap().kick_idle_gap_before_ns, Some(10_000));
         assert_eq!(dir.encoder(2).unwrap().kick_idle_gap_before_ns, Some(17_000));
-        assert_eq!(dir.segments()[0].len(), 1);
+        let shaders = dir.shader_summaries(&dir.segments()[0], 39_000);
+        assert_eq!(shaders.len(), 2);
+        assert_eq!(shaders[0].compiler_statistics.unwrap()["regs"], 96);
+        assert_eq!(shaders[1].compiler_statistics.unwrap()["regs"], 90);
         assert!(dir.segments()[1].is_empty());
         assert_eq!(dir.segments()[2].len(), 1);
         assert_eq!(dir.segments()[0][0].shader, "k0");

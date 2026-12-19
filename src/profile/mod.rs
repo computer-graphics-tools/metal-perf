@@ -4,7 +4,6 @@ mod directory;
 mod session;
 
 use std::{
-    collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -407,9 +406,9 @@ struct EncoderShadersReport<'a> {
     shaders: Vec<ShaderSummaryReport<'a>>,
 }
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 struct ShaderSummaryReport<'a> {
-    shader: String,
+    shader: &'a str,
     total_ns: i64,
     share_pct: f64,
     intervals: usize,
@@ -427,17 +426,6 @@ impl ShadersArgs {
                 .enumerate()
                 .map(|(index, segment)| {
                     let (encoder, name, duration, span, busy) = segment_metrics(&profile, index, segment);
-                    let shaders = aggregate_segment_shaders(segment)
-                        .into_iter()
-                        .map(|(shader, total_ns, intervals)| ShaderSummaryReport {
-                            compiler_statistics: profile.compiler_statistics(&shader),
-                            shader,
-                            total_ns,
-                            share_pct: 100.0 * total_ns as f64 / busy.max(1) as f64,
-                            intervals,
-                            mean_interval_us: total_ns as f64 / intervals as f64 / 1e3,
-                        })
-                        .collect();
                     EncoderShadersReport {
                         index,
                         name,
@@ -449,7 +437,7 @@ impl ShadersArgs {
                         interval_span_ns: span,
                         summed_intervals_ns: busy,
                         merged_intervals: segment.len(),
-                        shaders,
+                        shaders: profile.shader_summaries(segment, busy),
                     }
                 })
                 .collect();
@@ -488,8 +476,8 @@ impl ShadersArgs {
                 busy as f64 / 1e6,
                 segment.len()
             );
-            for (shader, total, count) in aggregate_segment_shaders(segment).into_iter().take(limit) {
-                let statistics = profile.compiler_statistics(&shader).map_or_else(String::new, |statistics| {
+            for shader in profile.shader_summaries(segment, busy).into_iter().take(limit) {
+                let statistics = shader.compiler_statistics.map_or_else(String::new, |statistics| {
                     format!(
                         "regs {:>3} spill {:>3}  ",
                         text(&statistics["Temp registers"]),
@@ -497,11 +485,12 @@ impl ShadersArgs {
                     )
                 });
                 println!(
-                    "  {:8.3} ms {:5.1}%  intervals={count:<4}  mean interval {:9.1} us  {statistics}{}",
-                    total as f64 / 1e6,
-                    100.0 * total as f64 / busy.max(1) as f64,
-                    total as f64 / count as f64 / 1e3,
-                    truncate(&shader, NAME_WIDTH)
+                    "  {:8.3} ms {:5.1}%  intervals={:<4}  mean interval {:9.1} us  {statistics}{}",
+                    shader.total_ns as f64 / 1e6,
+                    shader.share_pct,
+                    shader.intervals,
+                    shader.mean_interval_us,
+                    truncate(shader.shader, NAME_WIDTH)
                 );
             }
         }
@@ -520,19 +509,6 @@ fn segment_metrics<'a>(
     let name = encoder.map_or_else(|| format!("segment {index}"), |enc| enc.name.clone());
     let duration = encoder.map_or(0, |enc| enc.end_ns - enc.begin_ns);
     (encoder, name, duration, span, busy)
-}
-
-fn aggregate_segment_shaders(segment: &[directory::ShaderInterval]) -> Vec<(String, i64, usize)> {
-    let mut totals: HashMap<&str, (i64, usize)> = HashMap::new();
-    for interval in segment {
-        let total = totals.entry(interval.shader.as_str()).or_default();
-        total.0 += interval.end_ns - interval.begin_ns;
-        total.1 += 1;
-    }
-    let mut shaders: Vec<(String, i64, usize)> =
-        totals.into_iter().map(|(shader, (total, count))| (shader.to_owned(), total, count)).collect();
-    shaders.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
-    shaders
 }
 
 fn text(value: &Value) -> String {
