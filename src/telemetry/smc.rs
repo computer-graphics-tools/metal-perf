@@ -1,12 +1,8 @@
-use std::{
-    collections::HashMap,
-    ffi::{c_char, c_void},
-    mem::size_of,
-};
+use std::{collections::HashMap, ffi::c_void, mem::size_of};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::telemetry::cf::{CfDictionaryRef, CfMutableDictionaryRef};
+use crate::iokit::Service;
 
 const KERNEL_INDEX_SMC: u32 = 2;
 const SMC_CMD_READ_BYTES: u8 = 5;
@@ -19,11 +15,6 @@ unsafe extern "C" {
 
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
-    fn IOServiceMatching(name: *const c_char) -> CfMutableDictionaryRef;
-    fn IOServiceGetMatchingService(
-        main_port: u32,
-        matching: CfDictionaryRef,
-    ) -> u32;
     fn IOServiceOpen(
         service: u32,
         owning_task: u32,
@@ -31,7 +22,6 @@ unsafe extern "C" {
         connect: *mut u32,
     ) -> i32;
     fn IOServiceClose(connect: u32) -> i32;
-    fn IOObjectRelease(object: u32) -> i32;
     fn IOConnectCallStructMethod(
         connection: u32,
         selector: u32,
@@ -44,7 +34,7 @@ unsafe extern "C" {
 
 #[derive(Debug, Clone, Copy, Default)]
 #[repr(C)]
-pub struct SmcVers {
+struct SmcVers {
     pub major: u8,
     pub minor: u8,
     pub build: u8,
@@ -54,7 +44,7 @@ pub struct SmcVers {
 
 #[derive(Debug, Clone, Copy, Default)]
 #[repr(C)]
-pub struct SmcPLimitData {
+struct SmcPLimitData {
     pub version: u16,
     pub length: u16,
     pub cpu_p_limit: u32,
@@ -64,7 +54,7 @@ pub struct SmcPLimitData {
 
 #[derive(Debug, Clone, Copy, Default)]
 #[repr(C)]
-pub struct SmcKeyInfoData {
+struct SmcKeyInfoData {
     pub data_size: u32,
     pub data_type: u32,
     pub data_attributes: u8,
@@ -73,7 +63,7 @@ pub struct SmcKeyInfoData {
 
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
-pub struct SmcKeyData {
+struct SmcKeyData {
     pub key: u32,
     pub vers: SmcVers,
     pub _pad_vers: [u8; 2],
@@ -96,7 +86,7 @@ impl Default for SmcKeyData {
 
 const _: () = assert!(size_of::<SmcKeyData>() == 80);
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SmcSnapshot {
     pub gpu_temp_c: Option<f64>,
     pub dram_temp_c: Option<f64>,
@@ -119,27 +109,14 @@ pub struct SmcClient {
 impl SmcClient {
     /// Opens an `AppleSMC` user client, returning `None` if the service is absent or blocked.
     pub fn open() -> Option<Self> {
-        // SAFETY: Query and open `AppleSMC`, releasing the service object in all paths.
-        unsafe {
-            let matching = IOServiceMatching(c"AppleSMC".as_ptr());
-            if matching.is_null() {
-                return None;
-            }
-            let service = IOServiceGetMatchingService(0, matching.cast_const());
-            if service == 0 {
-                return None;
-            }
-            let mut conn = 0u32;
-            let status = IOServiceOpen(service, mach_task_self_, 0, &raw mut conn);
-            IOObjectRelease(service);
-            if status != 0 || conn == 0 {
-                return None;
-            }
-            Some(Self {
-                conn,
-                key_info_cache: HashMap::new(),
-            })
-        }
+        let service = Service::matching(c"AppleSMC").ok()?.into_iter().next()?;
+        let mut conn = 0u32;
+        // SAFETY: `service` is a live entry and `conn` a valid out pointer.
+        let status = unsafe { IOServiceOpen(service.id(), mach_task_self_, 0, &raw mut conn) };
+        (status == 0 && conn != 0).then(|| Self {
+            conn,
+            key_info_cache: HashMap::new(),
+        })
     }
 
     pub fn sample(&mut self) -> SmcSnapshot {
@@ -261,7 +238,7 @@ impl Drop for SmcClient {
     }
 }
 
-pub fn decode_smc_value(
+fn decode_smc_value(
     data_type: u32,
     size: u32,
     bytes: &[u8; 32],
@@ -281,15 +258,15 @@ pub fn decode_smc_value(
     val.is_finite().then_some(val)
 }
 
-pub fn filter_temp(value: Option<f64>) -> Option<f64> {
+fn filter_temp(value: Option<f64>) -> Option<f64> {
     value.filter(|v| (1.0..=140.0).contains(v))
 }
 
-pub fn filter_fan(value: Option<f64>) -> Option<f64> {
+fn filter_fan(value: Option<f64>) -> Option<f64> {
     value.filter(|v| (0.0..=20000.0).contains(v))
 }
 
-pub fn filter_power(value: Option<f64>) -> Option<f64> {
+fn filter_power(value: Option<f64>) -> Option<f64> {
     value.filter(|v| (0.0..500.0).contains(v))
 }
 

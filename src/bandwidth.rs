@@ -1,10 +1,11 @@
-use std::{num::NonZeroUsize, ptr::NonNull};
+//! Peak GPU memory bandwidth: the ceiling that a memory-bound kernel can reach.
 
-use clap::Args;
+use std::num::NonZeroUsize;
+
 use metal::prelude::{
     MTLBuffer, MTLCommandBuffer, MTLCommandBufferExt, MTLCommandEncoder, MTLCommandQueue, MTLComputeCommandEncoder,
-    MTLComputePipelineState, MTLDevice, MTLDeviceExt, MTLLibraryExt, MTLResourceOptions, MTLSize, MetalError,
-    ProtocolObject, Retained,
+    MTLComputeCommandEncoderExt, MTLComputePipelineState, MTLDevice, MTLDeviceExt, MTLLibraryExt, MTLResourceOptions,
+    MTLSize, MetalError, ProtocolObject, Retained,
 };
 use serde::Serialize;
 
@@ -20,113 +21,75 @@ pub enum Error {
     MissingFunction(String),
     #[error("Metal error: {0}")]
     Metal(#[from] MetalError),
+    #[error("the GPU did not report when the work ran")]
+    MissingTimestamps,
     #[error("the command buffer failed: {0}")]
     CommandBuffer(MetalError),
     #[error("invalid probe shape: {0}")]
     Shape(String),
-    #[error("failed to serialize JSON output")]
-    Json(#[from] serde_json::Error),
 }
 
-#[derive(Debug, Args)]
-pub struct BandwidthArgs {
-    /// Size of each buffer in GiB; keep it well above the system-level cache
-    #[arg(long, default_value_t = 2.0)]
+#[derive(Debug, Clone, Serialize)]
+pub struct Measurement {
+    pub operation: &'static str,
+    pub threads: usize,
+    pub bandwidth_gbs: f64,
+    pub gpu_ms: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BandwidthReport {
+    pub device: String,
+    pub buffer_mib: usize,
+    pub read_peak_gbs: f64,
+    pub copy_peak_gbs: f64,
+    pub measurements: Vec<Measurement>,
+}
+
+/// Times reads and copies of buffers of `gib` GiB for every grid size and keeps the fastest of `repeats` runs.
+/// Choose a size well above the system-level cache.
+pub fn measure(
     gib: f64,
-    /// Grid sizes in threads; the kernels use grid-stride loops
-    #[arg(long, value_delimiter = ',', default_values_t = [16384, 65536, 262144, 1048576])]
-    threads: Vec<usize>,
-    /// Timed runs per configuration; the fastest one is reported
-    #[arg(long, default_value = "6")]
+    threads: &[usize],
     repeats: NonZeroUsize,
-    /// Emit structured JSON output
-    #[arg(long)]
-    json: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-struct Measurement {
-    operation: &'static str,
-    threads: usize,
-    bandwidth_gbs: f64,
-    gpu_ms: f64,
-}
-
-#[derive(Debug, Clone, Serialize)]
-struct BandwidthReport {
-    device: String,
-    buffer_mib: usize,
-    read_peak_gbs: f64,
-    copy_peak_gbs: f64,
-    measurements: Vec<Measurement>,
-}
-
-impl BandwidthArgs {
-    pub fn run(&self) -> Result<(), Error> {
-        let (bytes, count) = validate_probe_shape(self.gib, &self.threads)?;
-        let gpu = Gpu::new()?;
-        let pipelines = gpu.pipelines(include_str!("bandwidth.metal"), &["read4", "copy4"])?;
-        let source = gpu.private_buffer(bytes)?;
-        let destination = gpu.private_buffer(bytes)?;
-        let sink = gpu.private_buffer(self.threads.iter().max().copied().unwrap_or(1) * 4)?;
-        let device_name = gpu.name();
-        let buffer_mib = bytes >> 20;
-
-        if !self.json {
-            println!("device: {device_name}, buffer: {buffer_mib} MiB");
+) -> Result<BandwidthReport, Error> {
+    let (bytes, count) = validate_probe_shape(gib, threads)?;
+    let gpu = Gpu::new()?;
+    let pipelines = gpu.pipelines(include_str!("bandwidth.metal"), &["read4", "copy4"])?;
+    let source = gpu.private_buffer(bytes)?;
+    let destination = gpu.private_buffer(bytes)?;
+    let sink = gpu.private_buffer(threads.iter().max().copied().unwrap_or(1) * 4)?;
+    let mut measurements = Vec::with_capacity(threads.len() * 2);
+    let mut probe = |operation, pipeline, output, moved: usize| -> Result<f64, Error> {
+        let mut peak = 0.0f64;
+        for &threads in threads {
+            let seconds = gpu.fastest_seconds(repeats, |encoder| {
+                encoder.set_compute_pipeline_state(pipeline);
+                encoder.set_buffer(Some(&*source), 0, 0);
+                encoder.set_buffer(Some(output), 0, 1);
+                encoder.set_bytes(&count.to_ne_bytes(), 2);
+                encoder.dispatch_threads(MTLSize::new(threads, 1, 1), MTLSize::new(THREADGROUP_WIDTH, 1, 1));
+            })?;
+            let bandwidth_gbs = moved as f64 / seconds / 1e9;
+            peak = peak.max(bandwidth_gbs);
+            measurements.push(Measurement {
+                operation,
+                threads,
+                bandwidth_gbs,
+                gpu_ms: seconds * 1e3,
+            });
         }
-
-        let mut measurements = Vec::with_capacity(self.threads.len() * 2);
-        let mut read_peak_gbs = 0.0f64;
-        let mut copy_peak_gbs = 0.0f64;
-
-        for (name, pipeline, output, moved) in
-            [("read", &pipelines[0], &sink, bytes), ("copy", &pipelines[1], &destination, 2 * bytes)]
-        {
-            let mut peak = 0.0f64;
-            for &threads in &self.threads {
-                let seconds = gpu.fastest_seconds(self.repeats, |encoder| {
-                    encoder.set_compute_pipeline_state(pipeline);
-                    encoder.set_buffer(Some(&*source), 0, 0);
-                    encoder.set_buffer(Some(&**output), 0, 1);
-                    encoder.set_bytes(NonNull::from(&count).cast(), size_of::<u32>(), 2);
-                    encoder.dispatch_threads(MTLSize::new(threads, 1, 1), MTLSize::new(THREADGROUP_WIDTH, 1, 1));
-                })?;
-                let bandwidth_gbs = moved as f64 / seconds / 1e9;
-                let gpu_ms = seconds * 1e3;
-                peak = peak.max(bandwidth_gbs);
-                measurements.push(Measurement {
-                    operation: name,
-                    threads,
-                    bandwidth_gbs,
-                    gpu_ms,
-                });
-                if !self.json {
-                    println!("{name} threads={threads:>8}: {bandwidth_gbs:7.1} GB/s ({gpu_ms:.2} ms)");
-                }
-            }
-            if name == "read" {
-                read_peak_gbs = peak;
-            } else {
-                copy_peak_gbs = peak;
-            }
-            if !self.json {
-                println!("{name} peak: {peak:.1} GB/s");
-            }
-        }
-
-        if self.json {
-            let report = BandwidthReport {
-                device: device_name,
-                buffer_mib,
-                read_peak_gbs,
-                copy_peak_gbs,
-                measurements,
-            };
-            println!("{}", serde_json::to_string_pretty(&report)?);
-        }
-        Ok(())
-    }
+        Ok(peak)
+    };
+    let read_peak_gbs = probe("read", &pipelines[0], &sink, bytes)?;
+    let copy_peak_gbs = probe("copy", &pipelines[1], &destination, 2 * bytes)?;
+    Ok(BandwidthReport {
+        device: gpu.name(),
+        buffer_mib: bytes >> 20,
+        read_peak_gbs,
+        copy_peak_gbs,
+        measurements,
+    })
 }
 
 fn validate_probe_shape(
@@ -175,8 +138,7 @@ impl Gpu {
         functions
             .iter()
             .map(|&name| {
-                let function =
-                    library.new_function_with_name(name).ok_or_else(|| Error::MissingFunction(name.to_owned()))?;
+                let function = library.new_function(name).ok_or_else(|| Error::MissingFunction(name.to_owned()))?;
                 Ok(self.device.new_compute_pipeline_state_with_function(&function)?)
             })
             .collect()
@@ -202,7 +164,9 @@ impl Gpu {
         if let Some(error) = command_buffer.error() {
             return Err(Error::CommandBuffer(error));
         }
-        Ok(command_buffer.gpu_end_time() - command_buffer.gpu_start_time())
+        let (begin, end) =
+            command_buffer.gpu_start_time().zip(command_buffer.gpu_end_time()).ok_or(Error::MissingTimestamps)?;
+        Ok(end - begin)
     }
 
     fn fastest_seconds(

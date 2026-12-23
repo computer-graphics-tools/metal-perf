@@ -56,7 +56,7 @@ GPU start/end feedback measures a complete GPU span without adding timestamp com
 metal-perf ab run \
   --variant 'baseline=<baseline command>' \
   --variant 'candidate=<candidate command>' \
-  --rounds 4 --discard 1 --cooldown 20 \
+  --rounds 5 --discard 1 --cooldown 20 \
   --delta-loc 0 --lambda-ms 0.005 \
   --metric '<one numeric capture group>' --out <owned output directory> --json
 ```

@@ -1,24 +1,18 @@
+//! Call trees and intrinsic counts of Metal's intermediate representation (AIR).
+
 use std::{
     collections::{HashMap, HashSet},
-    env, fs, io,
+    fs, io,
     path::{Path, PathBuf},
-    process::{self, Command},
-    sync::atomic::{AtomicUsize, Ordering},
+    process::Command,
 };
 
-use clap::Args;
 use object::read::archive::ArchiveFile;
 use regex::Regex;
 use serde::Serialize;
 
-use crate::{
-    air_module::{CallNode, IrModule, is_counted, print_call_nodes},
-    statistics::truncate,
-};
-
-const NAME_WIDTH: usize = 160;
-
-static STAGING_COUNTER: AtomicUsize = AtomicUsize::new(0);
+pub use crate::air_module::{CallNode, IrFunction, IrModule};
+use crate::{air_module::is_counted, bytes::contains, staging::StagingDir};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -28,6 +22,8 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("could not create a temporary directory")]
+    Staging(#[source] io::Error),
     #[error("could not write {path}")]
     Write {
         path: PathBuf,
@@ -49,148 +45,57 @@ pub enum Error {
     NoMember(String),
     #[error("no defined function matches {0}")]
     NoFunction(String),
-    #[error("failed to serialize JSON output")]
-    Json(#[from] serde_json::Error),
 }
 
-#[derive(Debug, Args)]
-pub struct AirArgs {
-    /// A .metallib, .air, AIR archive (.rtlib, .a), LLVM IR text (.ll), or a toolchain runtime library
-    /// of packed bitcode modules (`metal/<version>/lib/applegpu-nt/*.metallib`)
-    input: PathBuf,
-    /// Regex over defined function names whose call trees to print [default: a module summary]
-    #[arg(long)]
-    function: Option<Regex>,
-    /// Levels of defined callees to expand below each selected function
-    #[arg(long, default_value_t = 1)]
-    depth: usize,
-    /// For archives: start from members whose name or bytes contain this text, such as a symbol name;
-    /// callees are then pulled in through the archive symbol table
-    #[arg(long)]
-    member: Option<String>,
-    /// Also write the disassembled IR to this file
-    #[arg(long)]
-    dump: Option<PathBuf>,
-    /// Rows listed in summaries
-    #[arg(long, default_value_t = 40)]
-    top: usize,
-    /// Emit structured JSON output
-    #[arg(long)]
-    json: bool,
+/// Which part of an archive to load, and which functions a report covers.
+#[derive(Debug, Clone, Default)]
+pub struct Scope {
+    /// Start from archive members whose name or bytes contain this text. The archive's symbol table then supplies
+    /// the members that hold callees.
+    pub member: Option<String>,
+    pub function: Option<Regex>,
+    /// Levels of defined callees to follow below each selected function.
+    pub depth: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct SummaryFunction {
-    name: String,
-    instructions: usize,
+pub struct SummaryFunction {
+    pub name: String,
+    pub instructions: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct IntrinsicCount {
-    name: String,
-    count: usize,
+pub struct IntrinsicCount {
+    pub name: String,
+    pub count: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct AirSummaryReport {
-    function_count: usize,
-    largest_functions: Vec<SummaryFunction>,
-    intrinsics: Vec<IntrinsicCount>,
+pub struct AirSummaryReport {
+    pub function_count: usize,
+    pub largest_functions: Vec<SummaryFunction>,
+    pub intrinsics: Vec<IntrinsicCount>,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct FunctionTreeReport {
-    name: String,
-    instructions: usize,
-    depth: usize,
-    calls: Vec<CallNode>,
-    intrinsics: Vec<IntrinsicCount>,
+pub struct FunctionTreeReport {
+    pub name: String,
+    pub instructions: usize,
+    pub depth: usize,
+    pub calls: Vec<CallNode>,
+    pub intrinsics: Vec<IntrinsicCount>,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct AirFunctionsReport {
-    functions: Vec<FunctionTreeReport>,
+pub struct AirFunctionsReport {
+    pub functions: Vec<FunctionTreeReport>,
 }
 
-struct StagingDir(PathBuf);
-
-impl StagingDir {
-    fn create() -> Result<Self, Error> {
-        let seq = STAGING_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = env::temp_dir().join(format!("metal-perf-air-{}-{seq}", process::id()));
-        fs::create_dir_all(&path).map_err(|source| Error::Write {
-            path: path.clone(),
-            source,
-        })?;
-        Ok(Self(path))
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for StagingDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-impl AirArgs {
-    pub fn run(&self) -> Result<(), Error> {
-        let text = self.disassemble()?;
-        if let Some(path) = &self.dump {
-            fs::write(path, &text).map_err(|source| Error::Write {
-                path: path.clone(),
-                source,
-            })?;
-        }
-        let module = IrModule::parse(&text);
-        let Some(pattern) = &self.function else {
-            return self.summarize(&module);
-        };
-        let selected: Vec<_> = module.functions().iter().filter(|function| pattern.is_match(&function.name)).collect();
-        if selected.is_empty() {
-            return Err(Error::NoFunction(pattern.to_string()));
-        }
-        let mut reports = Vec::with_capacity(selected.len());
-        for function in selected {
-            let mut totals = HashMap::new();
-            let calls = module.collect_calls(&function.name, 1, self.depth, &mut Vec::new(), &mut totals);
-            let intrinsics = sorted_counts(totals);
-            if !self.json {
-                println!("{} ({} instructions)", function.name, function.instructions);
-                print_call_nodes(&calls, 0);
-                println!(
-                    "  air.* and llvm.agx* call sites within depth {}, weighted by call multiplicity:",
-                    self.depth
-                );
-                print_counts(&intrinsics, self.top, 4);
-                println!();
-            }
-            reports.push(FunctionTreeReport {
-                name: function.name.clone(),
-                instructions: function.instructions,
-                depth: self.depth,
-                calls,
-                intrinsics: intrinsics.into_iter().take(self.top).collect(),
-            });
-        }
-        if self.json {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&AirFunctionsReport {
-                    functions: reports,
-                })?
-            );
-        }
-        Ok(())
-    }
-
-    fn summarize(
-        &self,
+impl AirSummaryReport {
+    pub fn new(
         module: &IrModule,
-    ) -> Result<(), Error> {
+        top: usize,
+    ) -> Self {
         let mut functions: Vec<_> = module.functions().iter().collect();
         functions
             .sort_by(|left, right| right.instructions.cmp(&left.instructions).then_with(|| left.name.cmp(&right.name)));
@@ -200,123 +105,140 @@ impl AirArgs {
                 *totals.entry(callee.clone()).or_default() += count;
             }
         }
-        let intrinsics = sorted_counts(totals);
-        if self.json {
-            let report = AirSummaryReport {
-                function_count: functions.len(),
-                largest_functions: functions
-                    .iter()
-                    .take(self.top)
-                    .map(|function| SummaryFunction {
-                        name: function.name.clone(),
-                        instructions: function.instructions,
-                    })
-                    .collect(),
-                intrinsics: intrinsics.into_iter().take(self.top).collect(),
-            };
-            println!("{}", serde_json::to_string_pretty(&report)?);
-        } else {
-            println!("{} defined functions, largest first:", functions.len());
-            for function in functions.iter().take(self.top) {
-                println!("  {:7} {}", function.instructions, truncate(&function.name, NAME_WIDTH));
-            }
-            println!("air.* and llvm.agx* call sites in the module:");
-            print_counts(&intrinsics, self.top, 2);
-        }
-        Ok(())
-    }
-
-    fn disassemble(&self) -> Result<String, Error> {
-        let read = |source| Error::Read {
-            path: self.input.clone(),
-            source,
-        };
-        if self.input.extension().is_some_and(|extension| extension == "ll") {
-            return fs::read_to_string(&self.input).map_err(read);
-        }
-        let data = fs::read(&self.input).map_err(read)?;
-        let archive = data.starts_with(b"!<arch>\n");
-        let modules = if data.starts_with(b"MTLB") {
-            Vec::new()
-        } else {
-            bitcode_modules(&data)
-        };
-        if !archive && modules.len() < 2 {
-            return objdump(&self.input);
-        }
-        let staging = StagingDir::create()?;
-        if archive {
-            self.disassemble_members(&data, staging.path())
-        } else {
-            let mut text = String::new();
-            let mut loaded = HashSet::new();
-            modules.iter().enumerate().try_for_each(|(index, module)| {
-                load_member(&mut text, &mut loaded, format!("packed module {index}").as_bytes(), module, staging.path())
-            })?;
-            Ok(text)
-        }
-    }
-
-    fn disassemble_members(
-        &self,
-        data: &[u8],
-        staging: &Path,
-    ) -> Result<String, Error> {
-        let needle = self.member.as_deref().map(str::as_bytes);
-        let archive = ArchiveFile::parse(data)?;
-        let mut loaded = HashSet::new();
-        let mut text = String::new();
-        for member in archive.members() {
-            let member = member?;
-            let bytes = member.data(data)?;
-            if needle.is_none_or(|needle| contains_subslice(member.name(), needle) || contains_subslice(bytes, needle))
-            {
-                load_member(&mut text, &mut loaded, &[b"archive member ", member.name()].concat(), bytes, staging)?;
-            }
-        }
-        if text.is_empty() {
-            return Err(Error::NoMember(self.member.clone().unwrap_or_default()));
-        }
-        let Some(pattern) = &self.function else {
-            return Ok(text);
-        };
-        let mut symbols = HashMap::new();
-        for symbol in archive.symbols()?.into_iter().flatten() {
-            let symbol = symbol?;
-            symbols.insert(String::from_utf8_lossy(symbol.name()).into_owned(), symbol.offset());
-        }
-        loop {
-            let module = IrModule::parse(&text);
-            let roots: Vec<&str> = module
-                .functions()
-                .iter()
-                .filter(|function| pattern.is_match(&function.name))
-                .map(|function| function.name.as_str())
-                .collect();
-            let mut progressed = false;
-            for callee in module.unresolved(&roots, self.depth) {
-                let Some(&offset) = symbols.get(&callee) else {
-                    continue;
-                };
-                let member = archive.member(offset)?;
-                let name = [b"archive member ", member.name()].concat();
-                if !loaded.contains(&name) {
-                    load_member(&mut text, &mut loaded, &name, member.data(data)?, staging)?;
-                    progressed = true;
-                }
-            }
-            if !progressed {
-                return Ok(text);
-            }
+        Self {
+            function_count: functions.len(),
+            largest_functions: functions
+                .into_iter()
+                .take(top)
+                .map(|function| SummaryFunction {
+                    name: function.name.clone(),
+                    instructions: function.instructions,
+                })
+                .collect(),
+            intrinsics: sorted_counts(totals, top),
         }
     }
 }
 
-fn contains_subslice(
-    haystack: &[u8],
-    needle: &[u8],
-) -> bool {
-    needle.is_empty() || haystack.windows(needle.len()).any(|window| window == needle)
+impl AirFunctionsReport {
+    /// Call trees of the functions whose names match `pattern`. Counts are weighted by call multiplicity.
+    pub fn new(
+        module: &IrModule,
+        pattern: &Regex,
+        depth: usize,
+        top: usize,
+    ) -> Result<Self, Error> {
+        let functions: Vec<_> = module
+            .functions()
+            .iter()
+            .filter(|function| pattern.is_match(&function.name))
+            .map(|function| {
+                let mut totals = HashMap::new();
+                let calls = module.collect_calls(&function.name, 1, depth, &mut Vec::new(), &mut totals);
+                FunctionTreeReport {
+                    name: function.name.clone(),
+                    instructions: function.instructions,
+                    depth,
+                    calls,
+                    intrinsics: sorted_counts(totals, top),
+                }
+            })
+            .collect();
+        if functions.is_empty() {
+            return Err(Error::NoFunction(pattern.to_string()));
+        }
+        Ok(Self {
+            functions,
+        })
+    }
+}
+
+/// Reads `input` as LLVM IR text: a `.metallib`, `.air`, AIR archive, `.ll` file or runtime library of packed modules.
+pub fn disassemble(
+    input: &Path,
+    scope: &Scope,
+) -> Result<String, Error> {
+    let read = |source| Error::Read {
+        path: input.to_owned(),
+        source,
+    };
+    if input.extension().is_some_and(|extension| extension == "ll") {
+        return fs::read_to_string(input).map_err(read);
+    }
+    let data = fs::read(input).map_err(read)?;
+    let archive = data.starts_with(b"!<arch>\n");
+    let modules = if data.starts_with(b"MTLB") {
+        Vec::new()
+    } else {
+        bitcode_modules(&data)
+    };
+    if !archive && modules.len() < 2 {
+        return objdump(input);
+    }
+    let staging = StagingDir::create().map_err(Error::Staging)?;
+    if archive {
+        disassemble_members(&data, staging.path(), scope)
+    } else {
+        let mut text = String::new();
+        let mut loaded = HashSet::new();
+        modules.iter().enumerate().try_for_each(|(index, module)| {
+            load_member(&mut text, &mut loaded, format!("packed module {index}").as_bytes(), module, staging.path())
+        })?;
+        Ok(text)
+    }
+}
+
+fn disassemble_members(
+    data: &[u8],
+    staging: &Path,
+    scope: &Scope,
+) -> Result<String, Error> {
+    let needle = scope.member.as_deref().map(str::as_bytes);
+    let archive = ArchiveFile::parse(data)?;
+    let mut loaded = HashSet::new();
+    let mut text = String::new();
+    for member in archive.members() {
+        let member = member?;
+        let bytes = member.data(data)?;
+        if needle.is_none_or(|needle| contains(member.name(), needle) || contains(bytes, needle)) {
+            load_member(&mut text, &mut loaded, &[b"archive member ", member.name()].concat(), bytes, staging)?;
+        }
+    }
+    if text.is_empty() {
+        return Err(Error::NoMember(scope.member.clone().unwrap_or_default()));
+    }
+    let Some(pattern) = &scope.function else {
+        return Ok(text);
+    };
+    let mut symbols = HashMap::new();
+    for symbol in archive.symbols()?.into_iter().flatten() {
+        let symbol = symbol?;
+        symbols.insert(String::from_utf8_lossy(symbol.name()).into_owned(), symbol.offset());
+    }
+    loop {
+        let module = IrModule::parse(&text);
+        let roots: Vec<&str> = module
+            .functions()
+            .iter()
+            .filter(|function| pattern.is_match(&function.name))
+            .map(|function| function.name.as_str())
+            .collect();
+        let mut progressed = false;
+        for callee in module.unresolved(&roots, scope.depth) {
+            let Some(&offset) = symbols.get(&callee) else {
+                continue;
+            };
+            let member = archive.member(offset)?;
+            let name = [b"archive member ", member.name()].concat();
+            if !loaded.contains(&name) {
+                load_member(&mut text, &mut loaded, &name, member.data(data)?, staging)?;
+                progressed = true;
+            }
+        }
+        if !progressed {
+            return Ok(text);
+        }
+    }
 }
 
 fn load_member(
@@ -327,7 +249,6 @@ fn load_member(
     staging: &Path,
 ) -> Result<(), Error> {
     let display = String::from_utf8_lossy(name).into_owned();
-    eprintln!("disassembling {display}");
     let path = staging.join(format!("{}.air", loaded.len()));
     fs::write(&path, bytes).map_err(|source| Error::Write {
         path: path.clone(),
@@ -375,7 +296,10 @@ fn objdump(path: &Path) -> Result<String, Error> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-fn sorted_counts(totals: HashMap<String, usize>) -> Vec<IntrinsicCount> {
+fn sorted_counts(
+    totals: HashMap<String, usize>,
+    top: usize,
+) -> Vec<IntrinsicCount> {
     let mut counts: Vec<_> = totals
         .into_iter()
         .map(|(name, count)| IntrinsicCount {
@@ -384,17 +308,8 @@ fn sorted_counts(totals: HashMap<String, usize>) -> Vec<IntrinsicCount> {
         })
         .collect();
     counts.sort_by(|left, right| right.count.cmp(&left.count).then_with(|| left.name.cmp(&right.name)));
+    counts.truncate(top);
     counts
-}
-
-fn print_counts(
-    totals: &[IntrinsicCount],
-    top: usize,
-    indent: usize,
-) {
-    for entry in totals.iter().take(top) {
-        println!("{:indent$}{:7} {}", "", entry.count, entry.name);
-    }
 }
 
 #[cfg(test)]

@@ -1,3 +1,5 @@
+//! Code bytes per source line and inlined function, from the debug information of a GPU binary.
+
 use std::{
     collections::HashMap,
     fs, io,
@@ -5,16 +7,11 @@ use std::{
     str::FromStr,
 };
 
-use clap::{Args, ValueEnum};
 use serde::Serialize;
 
-use crate::{
-    gpu_binary::{GpuBinary, InlineBytes},
-    statistics::truncate,
-};
+use crate::gpu_binary::{GpuBinary, InlineBytes, LineSpan};
 
-const SOURCE_WIDTH: usize = 110;
-const NAME_WIDTH: usize = 150;
+const LISTED_FILES: usize = 12;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -32,8 +29,6 @@ pub enum Error {
     NoLineTable,
     #[error("an address range must look like 0x558:0x27b6, got {0}")]
     RangeSyntax(String),
-    #[error("failed to serialize JSON output")]
-    Json(#[from] serde_json::Error),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,246 +66,187 @@ impl FromStr for AddressRange {
     }
 }
 
-#[derive(Clone, Copy, Debug, ValueEnum)]
-pub enum LinesMode {
-    /// Code bytes per source line, most expensive first
-    Lines,
-    /// Address-ordered runs of file:line; a loop header reappears near the back edge
-    Layout,
-}
-
-#[derive(Debug, Args)]
-pub struct LinesArgs {
-    /// GPU binary written by `metal-perf extract`
-    binary: PathBuf,
-    /// Report kind
-    #[arg(long, value_enum, default_value_t = LinesMode::Lines)]
-    mode: LinesMode,
-    /// Source lines listed
-    #[arg(long, default_value_t = 45)]
-    top: usize,
-    /// Directory that relative source paths resolve against, for printing source text
-    #[arg(long)]
-    root: Option<PathBuf>,
-    /// Only count code in this hex address range, lo:hi
-    #[arg(long)]
-    range: Option<AddressRange>,
-    /// Emit structured JSON output
-    #[arg(long)]
-    json: bool,
-}
-
-#[derive(Debug, Args)]
-pub struct InlinesArgs {
-    /// GPU binary written by `metal-perf extract`
-    binary: PathBuf,
-    /// Functions listed
-    #[arg(long, default_value_t = 40)]
-    top: usize,
-    /// Emit structured JSON output
-    #[arg(long)]
-    json: bool,
+#[derive(Debug, Clone, Serialize)]
+pub struct FileBytes {
+    pub file: String,
+    pub bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct FileBytes {
-    file: String,
-    bytes: u64,
+pub struct LineBytes {
+    pub file: String,
+    pub line: u64,
+    pub bytes: u64,
+    pub source: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct LineBytes {
-    file: String,
-    line: u64,
-    bytes: u64,
-    source: String,
+pub struct LinesReport {
+    pub mode: &'static str,
+    pub total_bytes: u64,
+    pub files: Vec<FileBytes>,
+    pub lines: Vec<LineBytes>,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct LinesReport {
-    mode: &'static str,
-    total_bytes: u64,
-    files: Vec<FileBytes>,
-    lines: Vec<LineBytes>,
+pub struct LayoutRun {
+    pub address: u64,
+    pub size: u64,
+    pub location: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct LayoutRun {
-    address: u64,
-    size: u64,
-    location: String,
+pub struct LayoutReport {
+    pub mode: &'static str,
+    pub total_bytes: u64,
+    pub runs: Vec<LayoutRun>,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct LayoutReport {
-    mode: &'static str,
-    total_bytes: u64,
-    runs: Vec<LayoutRun>,
+pub struct KernelBytes {
+    pub name: String,
+    pub bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct KernelBytes {
-    name: String,
-    bytes: u64,
+pub struct InlineFunctionBytes {
+    pub name: String,
+    pub bytes: u64,
+    pub percent: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct InlineFunctionBytes {
-    name: String,
-    bytes: u64,
-    percent: f64,
+pub struct InlinesReport {
+    pub kernels: Vec<KernelBytes>,
+    pub exclusive_bytes: u64,
+    pub functions: Vec<InlineFunctionBytes>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-struct InlinesReport {
-    kernels: Vec<KernelBytes>,
-    exclusive_bytes: u64,
-    functions: Vec<InlineFunctionBytes>,
-}
-
-impl LinesArgs {
-    pub fn run(&self) -> Result<(), Error> {
-        let data = fs::read(&self.binary).map_err(|source| Error::Read {
-            path: self.binary.clone(),
-            source,
-        })?;
-        let mut spans = GpuBinary::parse(&data)?.line_spans()?;
-        if let Some(range) = self.range {
-            spans.retain(|span| range.contains(span.address));
+impl LinesReport {
+    /// The `top` most expensive source lines. Relative source paths resolve against `root`.
+    pub fn read(
+        binary: &Path,
+        range: Option<AddressRange>,
+        root: Option<&Path>,
+        top: usize,
+    ) -> Result<Self, Error> {
+        let spans = read_spans(binary, range)?;
+        let mut lines: HashMap<(&str, u64), u64> = HashMap::new();
+        let mut files: HashMap<&str, u64> = HashMap::new();
+        for span in &spans {
+            *lines.entry((span.file.as_str(), span.line)).or_default() += span.size;
+            *files.entry(base_name(&span.file)).or_default() += span.size;
         }
-        let total_bytes: u64 = spans.iter().map(|span| span.size).sum();
-        match self.mode {
-            LinesMode::Lines => {
-                let mut lines: HashMap<(&str, u64), u64> = HashMap::new();
-                let mut files: HashMap<&str, u64> = HashMap::new();
-                for span in &spans {
-                    *lines.entry((span.file.as_str(), span.line)).or_default() += span.size;
-                    *files.entry(base_name(&span.file)).or_default() += span.size;
-                }
-                let mut files: Vec<_> = files.into_iter().collect();
-                files.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(right.0)));
-                let mut lines: Vec<_> = lines.into_iter().collect();
-                lines.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
-                let mut sources = HashMap::new();
-                if self.json {
-                    let report = LinesReport {
-                        mode: "lines",
-                        total_bytes,
-                        files: files
-                            .iter()
-                            .take(12)
-                            .map(|(file, bytes)| FileBytes {
-                                file: (*file).to_owned(),
-                                bytes: *bytes,
-                            })
-                            .collect(),
-                        lines: lines
-                            .iter()
-                            .take(self.top)
-                            .map(|((file, line), bytes)| {
-                                let text = source_line(&mut sources, file, *line, self.root.as_deref());
-                                LineBytes {
-                                    file: base_name(file).to_owned(),
-                                    line: *line,
-                                    bytes: *bytes,
-                                    source: text.trim().to_owned(),
-                                }
-                            })
-                            .collect(),
-                    };
-                    println!("{}", serde_json::to_string_pretty(&report)?);
-                } else {
-                    let summary: Vec<String> =
-                        files.iter().take(12).map(|(file, size)| format!("{file}={size}")).collect();
-                    println!("bytes by file: {}, total {total_bytes}", summary.join(", "));
-                    for ((file, line), size) in lines.iter().take(self.top) {
-                        let text = source_line(&mut sources, file, *line, self.root.as_deref());
-                        println!("{size:6} {}:{line:<5} {}", base_name(file), truncate(text.trim(), SOURCE_WIDTH));
-                    }
-                }
-            },
-            LinesMode::Layout => {
-                let mut runs: Vec<LayoutRun> = Vec::new();
-                for span in &spans {
-                    let key = format!("{}:{}", base_name(&span.file), span.line);
-                    match runs.last_mut() {
-                        Some(run) if run.location == key && run.address + run.size == span.address => {
-                            run.size += span.size;
-                        },
-                        _ => runs.push(LayoutRun {
-                            address: span.address,
-                            size: span.size,
-                            location: key,
-                        }),
-                    }
-                }
-                if self.json {
-                    let report = LayoutReport {
-                        mode: "layout",
-                        total_bytes,
-                        runs,
-                    };
-                    println!("{}", serde_json::to_string_pretty(&report)?);
-                } else {
-                    for run in runs {
-                        println!("0x{:05x} {:5} {}", run.address, run.size, run.location);
-                    }
-                }
-            },
-        }
-        Ok(())
+        let mut files: Vec<_> = files.into_iter().collect();
+        files.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(right.0)));
+        let mut lines: Vec<_> = lines.into_iter().collect();
+        lines.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+        let mut sources = HashMap::new();
+        Ok(Self {
+            mode: "lines",
+            total_bytes: spans.iter().map(|span| span.size).sum(),
+            files: files
+                .into_iter()
+                .take(LISTED_FILES)
+                .map(|(file, bytes)| FileBytes {
+                    file: file.to_owned(),
+                    bytes,
+                })
+                .collect(),
+            lines: lines
+                .into_iter()
+                .take(top)
+                .map(|((file, line), bytes)| LineBytes {
+                    file: base_name(file).to_owned(),
+                    line,
+                    bytes,
+                    source: source_line(&mut sources, file, line, root).trim().to_owned(),
+                })
+                .collect(),
+        })
     }
 }
 
-impl InlinesArgs {
-    pub fn run(&self) -> Result<(), Error> {
-        let data = fs::read(&self.binary).map_err(|source| Error::Read {
-            path: self.binary.clone(),
-            source,
-        })?;
+impl LayoutReport {
+    /// Address-ordered runs of `file:line`. A loop header reappears near its back edge.
+    pub fn read(
+        binary: &Path,
+        range: Option<AddressRange>,
+    ) -> Result<Self, Error> {
+        let spans = read_spans(binary, range)?;
+        let mut runs: Vec<LayoutRun> = Vec::new();
+        for span in &spans {
+            let location = format!("{}:{}", base_name(&span.file), span.line);
+            match runs.last_mut() {
+                Some(run) if run.location == location && run.address + run.size == span.address => {
+                    run.size += span.size;
+                },
+                _ => runs.push(LayoutRun {
+                    address: span.address,
+                    size: span.size,
+                    location,
+                }),
+            }
+        }
+        Ok(Self {
+            mode: "layout",
+            total_bytes: spans.iter().map(|span| span.size).sum(),
+            runs,
+        })
+    }
+}
+
+impl InlinesReport {
+    /// The `top` inlined functions by the bytes that are theirs alone.
+    pub fn read(
+        binary: &Path,
+        top: usize,
+    ) -> Result<Self, Error> {
         let InlineBytes {
             kernels,
             exclusive,
-        } = GpuBinary::parse(&data)?.inline_bytes()?;
-        let total: u64 = exclusive.values().sum();
+        } = GpuBinary::parse(&read_binary(binary)?)?.inline_bytes()?;
+        let exclusive_bytes: u64 = exclusive.values().sum();
         let mut functions: Vec<_> = exclusive.into_iter().collect();
         functions.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
-        if self.json {
-            let report = InlinesReport {
-                kernels: kernels
-                    .into_iter()
-                    .map(|(name, bytes)| KernelBytes {
-                        name,
-                        bytes,
-                    })
-                    .collect(),
-                exclusive_bytes: total,
-                functions: functions
-                    .into_iter()
-                    .take(self.top)
-                    .map(|(name, bytes)| InlineFunctionBytes {
-                        name,
-                        bytes,
-                        percent: 100.0 * bytes as f64 / total.max(1) as f64,
-                    })
-                    .collect(),
-            };
-            println!("{}", serde_json::to_string_pretty(&report)?);
-        } else {
-            for (name, bytes) in &kernels {
-                println!("kernel {} bytes {bytes}", truncate(name, NAME_WIDTH));
-            }
-            println!("exclusive bytes {total}");
-            for (name, bytes) in functions.iter().take(self.top) {
-                println!(
-                    "  {bytes:7} {:5.1}%  {}",
-                    100.0 * *bytes as f64 / total.max(1) as f64,
-                    truncate(name, NAME_WIDTH)
-                );
-            }
-        }
-        Ok(())
+        Ok(Self {
+            kernels: kernels
+                .into_iter()
+                .map(|(name, bytes)| KernelBytes {
+                    name,
+                    bytes,
+                })
+                .collect(),
+            exclusive_bytes,
+            functions: functions
+                .into_iter()
+                .take(top)
+                .map(|(name, bytes)| InlineFunctionBytes {
+                    name,
+                    bytes,
+                    percent: 100.0 * bytes as f64 / exclusive_bytes.max(1) as f64,
+                })
+                .collect(),
+        })
     }
+}
+
+fn read_binary(path: &Path) -> Result<Vec<u8>, Error> {
+    fs::read(path).map_err(|source| Error::Read {
+        path: path.to_owned(),
+        source,
+    })
+}
+
+fn read_spans(
+    binary: &Path,
+    range: Option<AddressRange>,
+) -> Result<Vec<LineSpan>, Error> {
+    let mut spans = GpuBinary::parse(&read_binary(binary)?)?.line_spans()?;
+    if let Some(range) = range {
+        spans.retain(|span| range.contains(span.address));
+    }
+    Ok(spans)
 }
 
 fn base_name(path: &str) -> &str {

@@ -24,9 +24,11 @@ pub enum Error {
         query: &'static str,
         status: i32,
     },
-    #[error("failed to spawn {program}")]
-    Spawn {
-        program: String,
+    #[error("could not run the command")]
+    Command(#[source] io::Error),
+    #[error("could not read the resource use of process {pid}")]
+    Process {
+        pid: u32,
         #[source]
         source: io::Error,
     },
@@ -35,12 +37,6 @@ pub enum Error {
         timeout_s: u64,
         reason: String,
     },
-    #[error("command failed with exit code {exit_code}")]
-    CommandFailed {
-        exit_code: i32,
-    },
     #[error("invalid C string argument")]
     NulByte(#[from] NulError),
-    #[error("failed to format JSON output")]
-    Json(#[from] serde_json::Error),
 }

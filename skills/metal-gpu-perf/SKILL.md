@@ -7,9 +7,13 @@ description: Measure, explain and speed up Apple GPU (Metal) compute kernels wit
 
 GPU performance work fails in two predictable ways: optimizing bandwidth-saturated kernels that sit
 at a hardware ceiling, and accepting noisy timing wins or LOC bloat that cannot generalize. Avoid
-both through a strict three-tier evidence loop in `metal-perf` (`--json` on every subcommand):
+both through a strict three-tier evidence loop in `metal-perf` (`--json` on every subcommand except `capture` and `profile`):
 
-- **Install / check**: `metal-perf --version` (from this repo: `cargo install --path . --locked`).
+- **Install / check**: `metal-perf --version` (`cargo install metal-perf --locked`, or `cargo install --path . --locked` in this repo). `metal-perf host` lists
+  the chip and available Apple tools.
+- **JSON**: `--json` prints `{"meta": …, "result": …}`; read the fields below from `result`. `null` means the
+  chip does not report the value.
+- **Another Mac**: `metal-perf --host <ssh destination> …` runs any command there.
 - **Apple tools**: `gpucapture`, `gpudebug` (Xcode 27+), `xcrun metal-tt`, `xcrun metal-objdump`
   (`xcodebuild -downloadComponent MetalToolchain` if missing). Discover with `xcrun --find <tool>`.
 
@@ -20,11 +24,13 @@ both through a strict three-tier evidence loop in `metal-perf` (`--json` on ever
 | What is the memory bandwidth ceiling? | `metal-perf bandwidth [--gib N] [--json]` |
 | Does an edit spill or cross an AGX3 8-GPR occupancy cliff? (`<100 ms`, no GPU run) | `metal-perf shader <file.metal\|.metallib> --function fn [--threads-per-tg N] [--grid-tgs G] [--arch host\|applegpu_g17s] [--json]` |
 | Is the GPU cool & idle (`TVDG`, `TVMR`, `GPUPH`, `PMP0`, `GPU_CLTM`)? | `metal-perf telemetry status [--wait-cool] [--max-gpu-temp 58] [--json]` |
-| What GPU energy, DRAM bandwidth (`PMP0`), MHz, and peak temps occurred? | `metal-perf telemetry run [--json] -- <command>` |
+| What did a command and the machine do: CPU, GPU, Neural Engine, memory, energy, temperatures? | `metal-perf telemetry run [--json] -- <command>` |
+| How do they change over time? | `metal-perf telemetry watch [--interval-ms 1000] [--count N] [--json]` |
+| What does one running process use? | `metal-perf telemetry process --pid <pid> [--window-ms 1000] [--json]` |
 | Record a bounded GPU trace | `metal-perf capture --out run.gputrace -- <command>` |
-| Batch-profile trace + per-dispatch counters + heatmap hotspots | `metal-perf profile run.gputrace --out prof [--json]` |
+| Batch-profile trace + per-dispatch counters + heatmap hotspots | `metal-perf profile run.gputrace --out prof` |
 | Which shaders take the time, plus regs, spills, AGX3 tier? | `metal-perf shaders prof [--json]` |
-| Why is an encoder/kernel slow (limiters, OMU cause, aliasing, BW mask)? | `metal-perf counters prof --encoder N --peak-bw <GB/s> [--group k=regex] [--dispatches] [--json]` |
+| Why is an encoder/kernel slow (limiters, OMU cause, aliasing, BW mask)? | `metal-perf counters prof --encoder N --peak-bw-gbs <GB/s> [--group k=regex] [--dispatches] [--json]` |
 | Which source lines / inlined functions emit the most GPU bytes? | `metal-perf extract ...` then `metal-perf lines X.bin [--json]` & `inlines X.bin [--json]` |
 | Which `air.*` / `llvm.agx*` intrinsics does a kernel lower to? | `metal-perf air <metallib\|rtlib> --function regex --depth N [--json]` |
 | Does change B beat A under cool thermal gating, energy (`mJ`), & LOC regularization? | `metal-perf ab run --delta-loc <N> --lambda-pct 0.15 --variant a=... --variant b=... --metric regex --out dir [--json]` |
@@ -34,14 +40,14 @@ both through a strict three-tier evidence loop in `metal-perf` (`--json` on ever
 
 See `references/scientific-loop.md` for the full causal identifiability rules and prompt.
 
-1. **Baseline roofline & trace**: Measure `metal-perf bandwidth --json` once per machine (`peak_gb_s`).
+1. **Baseline roofline & trace**: Measure `metal-perf bandwidth --json` once per machine (`read_peak_gbs`).
    Capture a tiny trace with `metal-perf capture`, run batched `metal-perf profile`, inspect
-   `metal-perf shaders`, and run `metal-perf counters <dir> --encoder N --peak-bw <GB/s> --json`.
+   `metal-perf shaders`, and run `metal-perf counters <dir> --encoder N --peak-bw-gbs <GB/s> --json`.
 2. **Tier 1 (`<100 ms` static screen, zero GPU run)**: Before benchmarking an edit, run
    `metal-perf shader ... --json`. Reject immediately if `spilled_bytes > 0` (or `temp_registers > 126`),
    `nax_scratch_bytes` grows over 512 B, or an 8-GPR pair-block cliff drops `resident_tgs_per_core`
    unless algorithmic bytes drop commensurately. Inspect source `code_loc` and `code_tokens`.
-3. **Tier 2 (Causal counter diagnosis)**: Read `diagnosis.bottleneck`, `omu_dominant_cause`,
+3. **Tier 2 (Causal counter diagnosis)**: Read `diagnosis.causal_action`, `omu_dominant_cause`,
    `aliased`, and `bw_saturated` from `metal-perf counters --json`:
    - `bw_saturated: true` (`>= 88%` peak BW): compute/tile tweaks cannot help; only fewer bytes or
      fusing producer-consumer passes lowers the floor.
@@ -52,10 +58,12 @@ See `references/scientific-loop.md` for the full causal identifiability rules an
 4. **Tier 3 (Thermal-gated LOC-regularized acceptance + periodic hot soak)**: Run
    `metal-perf ab run --delta-loc <N> --json` with `--cooldown 40 --max-gpu-temp 68.5` (or calibrated
    host ceiling). Runs automatically hold an IOKit sleep assertion, wait for `AppleSMC` `TVDG` +
-   `IOReport` `GPUPH`/`PMP0` idle cooldown, reject on `GPU_CLTM` throttling, save `telemetry.json`
+   `IOReport` `GPUPH`/`PMP0` idle cooldown, return `inconclusive` on `GPU_CLTM` throttling or missing throttle data, save `telemetry.json`
    and `summary.json` (with paired GPU energy `mJ` ratios), and evaluate scale-invariant
    `net_gain_pct = gain_pct - lambda_pct * max(0, delta_loc) / 100` (default `lambda_pct = 0.15`,
-   accepting deletions/cleanups at parity down to `-0.2%`). Periodically run `metal-perf ab soak`
+   accepting deletions/cleanups at parity down to `-0.2%`). `keep` needs four
+   paired rounds and a 95% interval clear of zero. Exit codes: 0 keep, 3 reject, 4 inconclusive, 1 tool
+   failure. `--out` must be a new or empty directory for `ab` and `profile`. Periodically run `metal-perf ab soak`
    to verify sustained hot-plateau latency, frequency, power, and `mJ`.
 5. **Bounded profiling & cleanup**: `metal-perf profile` enforces `--timeout` (default `300 s`) per
    trace and auto-terminates only sessions it opened (including on timeout/error) unless `--keep-open`.

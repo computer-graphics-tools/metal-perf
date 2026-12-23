@@ -1,11 +1,8 @@
 use std::{
     ffi::{CStr, c_char, c_void},
-    marker::PhantomData,
     ptr::NonNull,
     slice,
 };
-
-use crate::telemetry::Error;
 
 pub type CfTypeRef = *const c_void;
 pub type CfStringRef = *const c_void;
@@ -75,16 +72,14 @@ unsafe extern "C" {
     fn CFCopyDescription(cf: CfTypeRef) -> CfStringRef;
 }
 
-pub struct CfOwned<T> {
+pub struct CfOwned {
     ptr: NonNull<c_void>,
-    marker: PhantomData<T>,
 }
 
-impl<T> CfOwned<T> {
+impl CfOwned {
     pub fn from_raw(ptr: *const c_void) -> Option<Self> {
         NonNull::new(ptr.cast_mut()).map(|ptr| Self {
             ptr,
-            marker: PhantomData,
         })
     }
 
@@ -97,19 +92,18 @@ impl<T> CfOwned<T> {
     }
 }
 
-impl<T> Drop for CfOwned<T> {
+impl Drop for CfOwned {
     fn drop(&mut self) {
         // SAFETY: `self.ptr` is an owned CoreFoundation object awaiting release.
         unsafe { CFRelease(self.ptr.as_ptr().cast_const()) };
     }
 }
 
-pub fn cf_string(text: &str) -> Result<CfOwned<u8>, Error> {
-    let bytes = text.as_bytes();
-    let len = isize::try_from(bytes.len()).map_err(|_| Error::CoreFoundation("string length overflow"))?;
-    // SAFETY: `bytes` is valid UTF-8 for `len` bytes.
-    let ptr = unsafe { CFStringCreateWithBytes(std::ptr::null(), bytes.as_ptr(), len, K_CF_STRING_ENCODING_UTF8, 0) };
-    CfOwned::from_raw(ptr).ok_or(Error::CoreFoundation("CFStringCreateWithBytes returned null"))
+pub fn cf_string(text: &str) -> Option<CfOwned> {
+    let len = isize::try_from(text.len()).ok()?;
+    // SAFETY: `text` is valid UTF-8 for `len` bytes.
+    let ptr = unsafe { CFStringCreateWithBytes(std::ptr::null(), text.as_ptr(), len, K_CF_STRING_ENCODING_UTF8, 0) };
+    CfOwned::from_raw(ptr)
 }
 
 pub fn cf_string_to_string(ptr: CfStringRef) -> Option<String> {
@@ -145,7 +139,7 @@ pub fn cf_describe(ptr: CfTypeRef) -> String {
     }
     // SAFETY: `ptr` is a valid CFTypeRef.
     let desc = unsafe { CFCopyDescription(ptr) };
-    CfOwned::<u8>::from_raw(desc)
+    CfOwned::from_raw(desc)
         .and_then(|owned| cf_string_to_string(owned.as_ptr()))
         .unwrap_or_else(|| "unknown CoreFoundation error".to_owned())
 }
@@ -162,7 +156,7 @@ pub fn cf_dict_get(
         if CFGetTypeID(dict) != CFDictionaryGetTypeID() {
             return None;
         }
-        let key_cf = cf_string(key).ok()?;
+        let key_cf = cf_string(key)?;
         let val = CFDictionaryGetValue(dict, key_cf.as_ptr());
         if val.is_null() {
             None

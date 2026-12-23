@@ -55,5 +55,11 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      - name: Clippy without the command line
+        run: cargo clippy --lib --no-default-features --locked -- -D warnings
+
       - name: Test
         run: cargo test --locked
+
+      - name: Package
+        run: cargo package --locked

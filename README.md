@@ -1,29 +1,58 @@
 # metal-perf
 
-Command-line instruments for Apple GPU (Metal) compute optimization loops: measure memory
-bandwidth, analyze static AGX3 register/occupancy cliffs and code size in under 100 ms before
-running on GPU, gate benchmarks with unprivileged AppleSMC thermal/power/Fan and IOReport
-`PMP0` + `GPU Stats` telemetry, batch-profile `.gputrace` files with causal M5 bottleneck diagnosis,
-attribute compiled GPU binaries and AIR calls, and accept changes with thermal-gated
-LOC-regularized interleaved A/B runs.
+Performance instruments for Apple silicon, as a command-line tool and a Rust library. GPU first: static shader
+analysis, traces, hardware counters and memory bandwidth. Around it: CPU, Neural Engine, memory, power,
+temperatures and per-process use, all without `sudo`. A/B runs turn measurements into a verdict.
 
-It wraps Xcode 27's command-line GPU tools (`gpucapture`, `gpudebug`) and the Metal toolchain
-(`metal-tt`, `metal-objdump`), and parses AppleSMC, IOReport (`PMP0`, `GPU Stats`, `Energy Model`),
-`gpudebug` JSON/heatmaps, FlatBuffer `__GPU_METADATA`, GPU Mach-O DWARF binaries, and AIR bitcode.
-Every subcommand supports structured `--json` output for agents alongside human-readable text.
+It wraps Xcode 27's GPU tools (`gpucapture`, `gpudebug`) and the Metal toolchain (`metal-tt`, `metal-objdump`),
+and reads AppleSMC, IOReport, IOKit, GPU binaries and AIR bitcode itself.
 
 ## Install
 
 ```sh
-cargo install --path . --locked
+cargo install metal-perf --locked
 ```
 
 Requirements:
 
 - macOS on Apple silicon.
-- Xcode 27 or later for `capture`, `profile`, `shaders`, and `counters` (`gpucapture` and `gpudebug`).
+- Xcode 27 or later for `capture` and `profile` (`gpucapture` and `gpudebug`).
 - The Metal toolchain for `shader` (`.metal` / offline `--arch`) and `air` (`xcrun metal-tt`,
   `xcrun metal-objdump`). Install with `xcodebuild -downloadComponent MetalToolchain` if missing.
+
+`metal-perf host` lists the chip and which of these tools the Mac has.
+
+## Conventions
+
+- **Missing is not zero.** A value the system does not report is `null` in JSON and `n/a` in text.
+- **JSON.** Every command except `capture` and `profile` takes `--json` and prints
+  `{"meta": {schema, version, command, host}, "result": …}`.
+- **Remote Macs.** `metal-perf --host <ssh destination> …` runs the command there. It must be installed there,
+  and file paths are paths there.
+- **Exit codes.** `ab` exits with 0 for `keep`, 3 for `reject` and 4 for `inconclusive`; every failure is 1. A
+  verdict needs at least four paired rounds after warm-up, a 95% confidence interval that supports it, and runs
+  known not to have throttled.
+
+## Library
+
+```toml
+[dependencies]
+metal-perf = { version = "0.2", default-features = false }
+```
+
+```rust,no_run
+use std::time::Duration;
+
+use metal_perf::telemetry::Sampler;
+
+fn main() -> Result<(), metal_perf::telemetry::Error> {
+    let telemetry = Sampler::open()?.sample(Duration::from_millis(250))?;
+    println!("GPU {:?} W at {:?} °C", telemetry.gpu_power_w, telemetry.smc.gpu_temp_c);
+    Ok(())
+}
+```
+
+The default `cli` feature adds `metal_perf::cli::run`, which embeds the whole command line in another tool.
 
 ## Workflow
 
@@ -49,15 +78,16 @@ flowchart LR
    `metal-perf shader <file.metal|.metallib> --function <fn> --threads-per-tg <N> --grid-tgs <G> --json`
    measures stripped code LOC/tokens, compiles in-process with `MTLPipelineOption` compiler stats
    (`0x40003`) or offline via `xcrun metal-tt -arch <arch>` (`__GPU_METADATA,__compute` FlatBuffer),
-   and evaluates the exact AGX3 M5 occupancy cliff table (`96` max SG/core, `208 KiB` GPR budget in
+   and, on M5-family GPUs, estimates occupancy from the profiler's limits (`96` max SG/core, `208 KiB` GPR budget in
    8-GPR pair-blocks, `32 KiB` threadgroup memory, `126` GPR spill threshold, `>512 B` NAX scratch).
 3. **Check unprivileged thermal & bandwidth readiness.**
    `metal-perf telemetry status --wait-cool --max-gpu-temp 58 --json` polls `AppleSMC` (`TVDG` GPU
    max °C, `TVMR`/`TVMX` DRAM max °C, `F0Ac`/`F1Ac` fan RPM, `PHPS`/`PPSC`/`PPMC`/`PSTR`/`PDTR` W),
    `IOReport` `PMP0` (`DCS BW`, `AFR BW`, `AGX Mem Latency`) and `GPU Stats` (`GPUPH`, `GPU_CLTM`,
    `PWRCTRL`, `PMU_RC`, `GPU_PPM`), `IOAccelerator` utilization, and `NSProcessInfo.thermalState`.
-   `metal-perf telemetry run [--json] -- <cmd>` brackets any run with full SMC + IOReport deltas
-   and preserves child exit status.
+   `metal-perf telemetry run [--json] -- <cmd>` reports what the machine and the command's own process did
+   meanwhile (CPU and GPU time, peak memory, energy) and fails if the command does. `telemetry watch` samples
+   repeatedly and `telemetry process --pid <pid>` reads one running process.
 4. **Capture and batch-profile a trace.**
    `metal-perf capture --out run.gputrace -- ./my-benchmark --iterations 2` records a bounded
    `.gputrace`, then `metal-perf profile run.gputrace --out prof` replays serially at high state via
@@ -65,7 +95,7 @@ flowchart LR
    counter groups, compiler stats, per-dispatch `compute_kernel` counters, and `heatmap/compute`
    top-100 hotspot maps).
 5. **Diagnose where time goes and why.** `metal-perf shaders prof [--json]` lists encoder GPU times
-   alongside registers, spills, and AGX3 occupancy tiers. `metal-perf counters prof --encoder 1 --peak-bw <GB/s> [--group g=regex] [--dispatches] [--json]`
+   alongside registers, spills, and AGX3 occupancy tiers. `metal-perf counters prof --encoder 1 --peak-bw-gbs <GB/s> [--group g=regex] [--dispatches] [--json]`
    aligns APS counter streams with encoder shader spans, flags `<3`-sample (`<40 µs`) aliasing,
    masks bandwidth-saturated (`>=88%` peak read BW) kernels, identifies OMU dominant causes
    (`register_pressure`, `l1_cache_pressure`, `memory_request_stalls`), and prints per-encoder
@@ -80,7 +110,7 @@ flowchart LR
 7. **Accept changes with thermal-gated LOC-regularized A/B and hot thermal soak runs.**
    `metal-perf ab run --delta-loc <N> --lambda-pct 0.15 --variant base='./old' --variant new='./new' --metric 'gpu_ms=(\S+)' --out ab [--json]`
    acquires an IOKit sleep assertion, waits for cool idle conditions before every run, records
-   `telemetry.json` and `summary.json` (including paired GPU energy `mJ` ratios), rejects on
+   `telemetry.json` and `summary.json` (including paired GPU energy `mJ` ratios), is `inconclusive` on
    `GPU_CLTM` throttling, and evaluates the scale-invariant LOC-regularized gain
    (`net_gain_pct = gain_pct - lambda_pct * max(0, delta_loc) / 100`, rewarding negative-LOC parity
    within `-0.2%`). For sustained hot-GPU throughput and energy under thermal equilibrium, run

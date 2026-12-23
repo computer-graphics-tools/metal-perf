@@ -19,7 +19,7 @@ Every candidate change passes three increasingly expensive tiers:
 2. **Tier 2 (Batched replay + M5 causal diagnosis)**:
    ```sh
    metal-perf profile <trace.gputrace> --out <dir>
-   metal-perf counters <dir> --encoder <N> --peak-bw <GB/s> [--dispatches] --json
+   metal-perf counters <dir> --encoder <N> --peak-bw-gbs <GB/s> [--dispatches] --json
    ```
    - `profile` batches `list`/`info` queries (`16–24×` faster), runs two sessions for full counter groups, and captures `heatmap/compute` `_top100.json` hotspots.
    - `counters` emits causal per-group diagnosis: `diagnosis.bottleneck`, `omu_dominant_cause`, `aliased` (`< 3` APS samples / `< 20 µs`), `bw_saturated` (`>= 88%` peak BW), and `heatmap_top100`.
@@ -29,7 +29,7 @@ Every candidate change passes three increasingly expensive tiers:
    metal-perf ab run --delta-loc <N> --lambda-pct 0.15 --min-gain-pct 1.0 --variant a=... --variant b=... --metric <regex> --out <dir> --json
    metal-perf ab soak --soak-seconds 90 --rounds 6 --delta-loc <N> --variant a=... --variant b=... --metric <regex> --out <dir> --json
    ```
-   - Holds an IOKit sleep assertion, polls `AppleSMC` + `IOReport` (`PMP0`, `GPUPH`, `"GPU Energy"`, `GPU_PPM`, `GPU_CLTM`), records `<out>/telemetry.json` and paired GPU energy (`mJ`) ratios, and rejects on `GPU_CLTM` in cool mode (`ab soak` evaluates sustained hot-plateau latency & `mJ` with `allow_cltm = true`).
+   - Holds an IOKit sleep assertion, polls `AppleSMC` + `IOReport` (`PMP0`, `GPUPH`, `"GPU Energy"`, `GPU_PPM`, `GPU_CLTM`), records `<out>/telemetry.json` and paired GPU energy (`mJ`) ratios, and is `inconclusive` on `GPU_CLTM` in cool mode (`ab soak` ignores throttling).
    - Accepts when `cltm_ok && ((gain_pct >= min_gain_pct && net_gain_pct > 0) || (delta_loc < 0 && gain_pct >= -0.2))`.
 
 ## Six causal identifiability laws
@@ -52,7 +52,7 @@ You are an autonomous systems & kernel performance engineer running a 3-tier cau
 Goal: maximize scale-invariant LOC-regularized gain (net_gain_pct = gain_pct - 0.15 * max(0, delta_LOC) / 100) and reduce GPU energy (mJ) with exact numerical parity and zero step-time allocations.
 
 Protocol per iteration:
-1. Tier 2 Diagnose: run batched `metal-perf profile` + `metal-perf counters --encoder N --peak-bw <GB/s> --json`;
+1. Tier 2 Diagnose: run batched `metal-perf profile` + `metal-perf counters --encoder N --peak-bw-gbs <GB/s> --json`;
    skip >=88% BW-saturated rows for tile/ALU tweaks and treat `aliased: true` rows via `--dispatches` + `shader`.
 2. Tier 1 Static Gate: edit candidate and run `metal-perf shader <src> --function <fn> --json` (<100ms).
    Abort before benchmarking if unexpected spills (`spilled_bytes > 0`) or 8-GPR occupancy cliff regressions appear.

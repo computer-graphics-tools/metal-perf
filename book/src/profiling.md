@@ -50,7 +50,7 @@ Save traces in an owned external experiment directory and stop only the capture 
 ```sh
 metal-perf profile <trace.gputrace> --out <absolute profile directory>
 metal-perf shaders <profile directory> [--json]
-metal-perf counters <profile directory> --encoder <index> --peak-bw <GB/s> [--group 'kernel=<pattern>'] [--dispatches] [--json]
+metal-perf counters <profile directory> --encoder <index> --peak-bw-gbs <GB/s> [--group 'kernel=<pattern>'] [--dispatches] [--json]
 ```
 
 The wrapper profiles serially at high GPU state in one batched `gpudebug` session with `profile run --embed`, closes it, and reads the result from a second session with `profile load`: the session that ran the profile exposes only the memory counter groups, while a session that loads the embedded profile exposes all of them (occupancy, limiters, Neural Accelerator, and `heatmap/compute` top-100 hotspots). Batched `list` and `info` queries run 16–24× faster per node than separate invocations, while `fetch` runs once per invocation because `gpudebug` drops concurrent fetches. The wrapper closes the second session unless `--keep-open` is passed.

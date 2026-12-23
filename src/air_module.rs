@@ -158,27 +158,6 @@ impl IrModule {
     }
 }
 
-pub fn print_call_nodes(
-    nodes: &[CallNode],
-    level: usize,
-) {
-    let prefix = " ".repeat(2 + 7 * level);
-    for node in nodes {
-        match (node.defined_instructions, node.children.is_empty()) {
-            (Some(instructions), false) => {
-                println!("{prefix}{:>5}x {} ({instructions} instructions)", node.call_sites, node.callee);
-                print_call_nodes(&node.children, level + 1);
-            },
-            (Some(instructions), true) => {
-                println!("{prefix}{:>5}x {} (defined, {instructions} instructions)", node.call_sites, node.callee);
-            },
-            (None, _) => {
-                println!("{prefix}{:>5}x {}", node.call_sites, node.callee);
-            },
-        }
-    }
-}
-
 /// Metal intrinsics and the private `llvm.agx*` ones that runtime libraries call directly.
 pub fn is_counted(name: &str) -> bool {
     name.starts_with("air.") || name.starts_with("llvm.agx")

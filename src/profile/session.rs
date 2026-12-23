@@ -14,6 +14,7 @@ use crate::profile::Error;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const TERMINATE_TIMEOUT: Duration = Duration::from_secs(15);
+const SESSION_IDLE_SECONDS: &str = "3600";
 const BATCH_CHUNK_SIZE: usize = 128;
 
 pub struct Session {
@@ -31,7 +32,8 @@ impl Session {
             [
                 OsStr::new("-q"),
                 OsStr::new("--timeout"),
-                OsStr::new("0"),
+                // Reaps the session if this process is killed before `Drop` closes it.
+                OsStr::new(SESSION_IDLE_SECONDS),
                 OsStr::new("-t"),
                 trace.as_os_str(),
                 OsStr::new("-c"),

@@ -1,19 +1,33 @@
 [package]
 name = "metal-perf"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 authors = ["Eugene Bokhan <eugenebokhan@icloud.com>"]
-description = "Command-line instruments for Apple GPU (Metal) compute performance work"
+description = "Performance instruments for Apple silicon: Metal GPU traces, counters and shader analysis, telemetry, A/B runs"
 readme = "README.md"
 keywords = ["metal", "gpu", "profiling", "apple", "performance"]
 categories = ["command-line-utilities", "development-tools::profiling"]
 repository = "https://github.com/computer-graphics-tools/metal-perf"
 
+exclude = [".DS_Store", "/.github", "/book", "/skills"]
+
+[package.metadata.docs.rs]
+targets = ["aarch64-apple-darwin"]
+
+[features]
+default = ["cli"]
+cli = ["dep:clap"]
+
+[[bin]]
+name = "metal-perf"
+path = "src/main.rs"
+required-features = ["cli"]
+
 [dependencies]
-clap = { version = "4.6", features = ["derive"] }
+clap = { version = "4.6", features = ["derive"], optional = true }
 gimli = { version = "0.34", default-features = false, features = ["read", "std"] }
-mtl-rs = "0.3"
+mtl-rs = "0.5"
 object = { version = "0.40", default-features = false, features = ["read", "std"] }
 regex = "1.13"
 serde = { version = "1.0", features = ["derive"] }

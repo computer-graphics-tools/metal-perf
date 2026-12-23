@@ -1,12 +1,14 @@
+//! GPU traces of a launched command, recorded with Apple's `gpucapture`.
+
 use std::{
     io,
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus},
+    process::{Command, ExitStatus},
     thread,
     time::{Duration, Instant},
 };
 
-use clap::Args;
+use crate::{child::ChildGroup, error::ChildError};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -20,11 +22,11 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
-    #[error("could not launch {program}")]
-    Launch {
+    #[error("{program} did not run to completion")]
+    Target {
         program: String,
         #[source]
-        source: io::Error,
+        source: ChildError,
     },
     #[error("could not run gpucapture (it ships with Xcode 27 and later)")]
     Gpucapture(#[source] io::Error),
@@ -39,29 +41,31 @@ pub enum Error {
         path: PathBuf,
         status: ExitStatus,
     },
-    #[error("could not wait for the target")]
-    Wait(#[source] io::Error),
+    #[error("gpucapture was still recording after {0} s; it was stopped and the trace is incomplete")]
+    CaptureTimeout(u64),
 }
 
-#[derive(Debug, Args)]
-pub struct CaptureArgs {
-    /// Path of the .gputrace to write
-    #[arg(long)]
-    out: PathBuf,
-    /// Capture the process whose `gpucapture list` row contains this text instead of the launched
-    /// command, for commands that are wrapper scripts
-    #[arg(long)]
-    process: Option<String>,
-    /// Seconds to wait for the target to become capturable
-    #[arg(long, default_value_t = 120)]
-    timeout: u64,
-    /// The command to launch, after `--`
-    #[arg(last = true, required = true)]
-    command: Vec<String>,
+#[derive(Debug, Clone)]
+pub struct CaptureRequest {
+    /// The `.gputrace` to write.
+    pub out: PathBuf,
+    /// Capture the process whose `gpucapture list` row contains this text instead of the launched command, for
+    /// commands that are wrapper scripts.
+    pub process: Option<String>,
+    /// Longest wait for the target to become capturable, and to exit after the capture.
+    pub timeout: Duration,
+    /// Longest recording.
+    pub capture_timeout: Duration,
+    pub program: String,
+    pub arguments: Vec<String>,
 }
 
-impl CaptureArgs {
-    pub fn run(&self) -> Result<(), Error> {
+impl CaptureRequest {
+    /// Launches the command, records its GPU work until it exits, and returns the absolute path of the trace.
+    pub fn run(
+        &self,
+        progress: &dyn Fn(&str),
+    ) -> Result<PathBuf, Error> {
         // gpucapture refuses a relative output path ("failed to create valid output directory").
         let out = std::path::absolute(&self.out).map_err(|source| Error::ResolveOutput {
             path: self.out.clone(),
@@ -70,62 +74,76 @@ impl CaptureArgs {
         if out.exists() {
             return Err(Error::OutputExists(out));
         }
-        let mut child = Command::new(&self.command[0])
-            .args(&self.command[1..])
-            .env("MTL_CAPTURE_ENABLED", "1")
-            .env("MTLCAPTURE_WAIT_FOR_SIGNAL", "1")
-            .spawn()
-            .map_err(|source| Error::Launch {
-                program: self.command[0].clone(),
-                source,
-            })?;
-        let captured = self.capture(&mut child, &out);
-        if captured.is_err() {
-            child.kill().ok();
-        }
-        let status = child.wait().map_err(Error::Wait)?;
-        captured?;
+        let target_error = |source| Error::Target {
+            program: self.program.clone(),
+            source,
+        };
+        let mut command = Command::new(&self.program);
+        command.args(&self.arguments).env("MTL_CAPTURE_ENABLED", "1").env("MTLCAPTURE_WAIT_FOR_SIGNAL", "1");
+        // An early return drops the target, which kills it.
+        let mut target = ChildGroup::spawn(&mut command).map_err(target_error)?;
+        let pid = self.wait_until_capturable(&mut target)?;
+        progress(&format!("capturing process {pid} until it exits"));
+        self.record(&pid, &out)?;
+        let status = target.wait(self.timeout).map_err(target_error)?;
         if !status.success() {
             return Err(Error::TargetFailed {
                 path: out,
                 status,
             });
         }
-        eprintln!("wrote {}", out.display());
-        Ok(())
+        Ok(out)
     }
 
-    fn capture(
+    fn wait_until_capturable(
         &self,
-        child: &mut Child,
-        out: &Path,
-    ) -> Result<(), Error> {
-        let deadline = Instant::now() + Duration::from_secs(self.timeout);
-        let launched = child.id().to_string();
-        let pid = loop {
-            if let Some(status) = child.try_wait().map_err(Error::Wait)? {
+        target: &mut ChildGroup,
+    ) -> Result<String, Error> {
+        let deadline = Instant::now() + self.timeout;
+        let launched = target.id().to_string();
+        loop {
+            let status = target.try_wait().map_err(|source| Error::Target {
+                program: self.program.clone(),
+                source,
+            })?;
+            if let Some(status) = status {
                 return Err(Error::ExitedEarly(status));
             }
             let listing = Command::new("gpucapture").arg("list").output().map_err(Error::Gpucapture)?;
             let listing_text = String::from_utf8_lossy(&listing.stdout);
             if let Some(pid) = match_capturable_pid(&listing_text, &launched, self.process.as_deref()) {
-                break pid;
+                return Ok(pid);
             }
             if Instant::now() >= deadline {
-                return Err(Error::Timeout(self.timeout));
+                return Err(Error::Timeout(self.timeout.as_secs()));
             }
             thread::sleep(POLL_INTERVAL);
-        };
-        eprintln!("capturing process {pid} until it exits");
-        let status = Command::new("gpucapture")
-            .args(["start", "--pid", &pid, "--until-exit", "--output"])
-            .arg(out)
-            .status()
-            .map_err(Error::Gpucapture)?;
-        if !status.success() {
-            return Err(Error::CaptureFailed(status));
         }
-        Ok(())
+    }
+
+    fn record(
+        &self,
+        pid: &str,
+        out: &Path,
+    ) -> Result<(), Error> {
+        let mut recorder = Command::new("gpucapture")
+            .args(["start", "--pid", pid, "--until-exit", "--output"])
+            .arg(out)
+            .spawn()
+            .map_err(Error::Gpucapture)?;
+        let deadline = Instant::now() + self.capture_timeout;
+        loop {
+            match recorder.try_wait().map_err(Error::Gpucapture)? {
+                Some(status) if status.success() => return Ok(()),
+                Some(status) => return Err(Error::CaptureFailed(status)),
+                None if Instant::now() >= deadline => {
+                    recorder.kill().map_err(Error::Gpucapture)?;
+                    recorder.wait().map_err(Error::Gpucapture)?;
+                    return Err(Error::CaptureTimeout(self.capture_timeout.as_secs()));
+                },
+                None => thread::sleep(POLL_INTERVAL),
+            }
+        }
     }
 }
 
