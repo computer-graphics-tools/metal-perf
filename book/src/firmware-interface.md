@@ -10,6 +10,8 @@ You can't call this interface from your app. It's useful when you read a system 
 
 This page describes build 26A434. Ring layouts, command numbers, and event types are implementation identifiers, not an application ABI.
 
+![The host driver writes control commands to a ring in shared memory. The GPU firmware reads them, writes events to event rings, and writes completion stamps. The driver reads both.](images/firmware-rings.svg)
+
 > **Important:** To know that your work finished, use Metal's completion and resource-lifetime rules. A control wait can't replace a shader-completion dependency.
 
 ## Firmware roles

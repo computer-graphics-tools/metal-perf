@@ -1,22 +1,142 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 250" role="img" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" text-anchor="middle">
-<title>Host encoding and a command allocator fill a command buffer. The queue combines it with a residency set, then dispatches run as threadgroups and SIMD groups.</title>
-<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M2 1l6 4-6 4" fill="none" stroke="#6e6e73" stroke-width="1.4"/></marker></defs>
-<rect width="760" height="250" rx="15" fill="#f5f5f7"/>
-<rect x="24" y="24" width="140" height="48" rx="6" fill="#6e6e70"/><text x="94" y="53" fill="#fff">Host encoding</text>
-<rect x="24" y="88" width="140" height="48" rx="6" fill="#6e6e70"/><text x="94" y="117" fill="#fff">Command allocator</text>
-<rect x="236" y="56" width="140" height="48" rx="6" fill="#4543ab"/><text x="306" y="85" fill="#fff">Command buffer</text>
-<rect x="448" y="56" width="140" height="48" rx="6" fill="#4543ab"/><text x="518" y="85" fill="#fff">Command queue</text>
-<rect x="634" y="56" width="106" height="48" rx="6" fill="#cf4637"/><text x="687" y="85" fill="#fff">Residency set</text>
-<rect x="24" y="178" width="150" height="48" rx="6" fill="#4543ab"/><text x="99" y="198" fill="#fff">Dispatch</text><text x="99" y="216" fill="#fff">dependencies</text>
-<rect x="214" y="178" width="150" height="48" rx="6" fill="#4543ab"/><text x="289" y="207" fill="#fff">Threadgroups</text>
-<rect x="404" y="178" width="150" height="48" rx="6" fill="#4fa450"/><text x="479" y="198" fill="#fff">Resident</text><text x="479" y="216" fill="#fff">SIMD groups</text>
-<rect x="594" y="178" width="146" height="48" rx="6" fill="#4fa450"/><text x="667" y="207" fill="#fff">Completed results</text>
-<path d="M168 48H200V72H232" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
-<path d="M168 112H200V88H232" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
-<path d="M380 80H444" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
-<path d="M630 80H592" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
-<path d="M518 108V146H99V174" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
-<path d="M178 202H210" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
-<path d="M368 202H400" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
-<path d="M558 202H590" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 352" role="img" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<title>Host encoding and a command allocator fill a command buffer. The queue combines it with a residency set. On the GPU, dispatches run as threadgroups and SIMD groups once their dependencies are met.</title>
+<style>.f-t{fill:#1d1d1f}.f-m{fill:#6e6e73}.f-k{fill:#2b2b2e}.f-w{fill:#fff}.f-l{stroke:#6e6e73;fill:none}.f-h{fill:none;stroke:#6e6e73}.f-d{fill:#6e6e73}.f-c{fill:#fff;stroke:#a5a5aa}.f-g{stroke:#58585c;fill:none}.f-i{stroke:#4a4a4e;fill:none}@media (prefers-color-scheme:dark){.f-t{fill:#f5f5f7}.f-m{fill:#a1a1a6}.f-l,.f-h{stroke:#b0b0b5}.f-d{fill:#b0b0b5}.f-c{fill:#1d1d1f;stroke:#6e6e73}.f-g{stroke:#8e8e93}}</style><defs><marker id="f-a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path class="f-h" d="M2 1l6.5 4L2 9" stroke-width="1.3"/></marker><marker id="f-b" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path class="f-i" d="M2 1l6.5 4L2 9" stroke-width="1.3"/></marker></defs>
+<rect x="60" y="8" width="150" height="48" rx="4" fill="#a593d5" stroke="#7a66b3"/>
+<text class="f-k" x="135" y="36.9" font-size="13.5" text-anchor="middle">Host encoding</text><rect x="240" y="8" width="150" height="48" rx="4" fill="#f88963" stroke="#d0603a"/>
+<text class="f-k" x="315" y="28.4" font-size="13.5" text-anchor="middle">Command</text>
+<text class="f-k" x="315" y="45.3" font-size="13.5" text-anchor="middle">allocator</text><rect x="530" y="8" width="150" height="48" rx="4" fill="#5bcab1" stroke="#2f9c84"/>
+<text class="f-k" x="605" y="36.9" font-size="13.5" text-anchor="middle">Residency set</text><path class="f-l" d="M135 56V72Q135 80 143 80H307Q315 80 315 72V56" stroke-width="1.3"/><path class="f-l" d="M225 80V106" stroke-width="1.3" marker-end="url(#f-a)"/><path class="f-l" d="M605 56V106" stroke-width="1.3" marker-end="url(#f-a)"/>
+<rect x="125" y="110" width="200" height="74" rx="5" fill="#d2d2d6" stroke="#a0a0a6"/>
+<text class="f-k" x="225" y="131.9" font-size="13.5" text-anchor="middle">Command buffer</text><rect x="143" y="144" width="34" height="28" rx="3" fill="#a593d5" stroke="#7a66b3"/>
+<rect x="186" y="144" width="34" height="28" rx="3" fill="#f88963" stroke="#d0603a"/>
+<rect x="229" y="144" width="34" height="28" rx="3" fill="#a593d5" stroke="#7a66b3"/>
+<rect x="272" y="144" width="34" height="28" rx="3" fill="#f88963" stroke="#d0603a"/>
+<rect x="530" y="110" width="150" height="74" rx="4" fill="#333336" stroke="#6e6e73"/>
+<text class="f-w" x="605" y="151.9" font-size="13.5" text-anchor="middle">Command queue</text><path class="f-l" d="M329 147H526" stroke-width="1.3" marker-end="url(#f-a)"/>
+<text class="f-m" x="427" y="138.3" font-size="12" text-anchor="middle">Commit</text><path class="f-l" d="M605 188V222" stroke-width="1.3" marker-end="url(#f-a)"/>
+<rect x="30" y="226" width="700" height="116" rx="9" fill="#92c86f" stroke="#1f8a34"/>
+<rect x="52" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="52" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="65" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="65" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="78" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="78" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="91" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="91" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="104" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="104" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="117" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="117" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="130" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="130" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="143" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="143" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="156" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="156" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="169" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="169" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="182" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="182" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="195" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="195" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="208" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="208" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="221" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="221" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="234" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="234" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="247" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="247" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="260" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="260" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="273" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="273" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="286" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="286" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="299" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="299" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="312" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="312" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="325" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="325" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="338" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="338" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="351" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="351" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="364" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="364" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="377" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="377" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="390" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="390" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="403" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="403" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="416" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="416" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="429" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="429" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="442" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="442" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="455" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="455" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="468" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="468" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="481" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="481" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="494" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="494" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="507" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="507" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="520" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="520" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="533" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="533" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="546" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="546" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="559" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="559" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="572" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="572" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="585" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="585" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="598" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="598" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="611" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="611" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="624" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="624" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="637" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="637" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="650" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="650" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="663" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="663" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="676" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="676" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="689" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="689" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="702" y="227" width="6" height="7" fill="#dcea98"/>
+<rect x="702" y="334" width="6" height="7" fill="#dcea98"/>
+<rect x="31" y="248.5" width="7" height="6" fill="#dcea98"/>
+<rect x="722" y="248.5" width="7" height="6" fill="#dcea98"/>
+<rect x="31" y="261.5" width="7" height="6" fill="#dcea98"/>
+<rect x="722" y="261.5" width="7" height="6" fill="#dcea98"/>
+<rect x="31" y="274.5" width="7" height="6" fill="#dcea98"/>
+<rect x="722" y="274.5" width="7" height="6" fill="#dcea98"/>
+<rect x="31" y="287.5" width="7" height="6" fill="#dcea98"/>
+<rect x="722" y="287.5" width="7" height="6" fill="#dcea98"/>
+<rect x="31" y="300.5" width="7" height="6" fill="#dcea98"/>
+<rect x="722" y="300.5" width="7" height="6" fill="#dcea98"/>
+<rect x="31" y="313.5" width="7" height="6" fill="#dcea98"/>
+<rect x="722" y="313.5" width="7" height="6" fill="#dcea98"/>
+<rect x="43" y="239" width="674" height="90" rx="5" fill="none" stroke="#1f8a34" stroke-opacity=".35"/>
+<text class="f-k" x="380" y="255.0" font-size="14" text-anchor="middle" font-weight="600">GPU</text><rect x="56" y="268" width="144" height="48" rx="4" fill="#ecf0a0" stroke="#c3c95c"/>
+<text class="f-k" x="128" y="288.4" font-size="13.5" text-anchor="middle">Dependencies</text>
+<text class="f-k" x="128" y="305.3" font-size="13.5" text-anchor="middle">met</text><rect x="224" y="268" width="144" height="48" rx="4" fill="#afe7ed" stroke="#6fb9c2"/>
+<text class="f-k" x="296" y="296.9" font-size="13.5" text-anchor="middle">Threadgroups</text><path class="f-i" d="M201 292H221" stroke-width="1.3" marker-end="url(#f-b)"/>
+<rect x="392" y="268" width="144" height="48" rx="4" fill="#afe7ed" stroke="#6fb9c2"/>
+<text class="f-k" x="464" y="296.9" font-size="13.5" text-anchor="middle">SIMD groups</text><path class="f-i" d="M369 292H389" stroke-width="1.3" marker-end="url(#f-b)"/>
+<rect x="560" y="268" width="144" height="48" rx="4" fill="#d9e88f" stroke="#a3b84a"/>
+<text class="f-k" x="632" y="288.4" font-size="13.5" text-anchor="middle">Completed</text>
+<text class="f-k" x="632" y="305.3" font-size="13.5" text-anchor="middle">results</text><path class="f-i" d="M537 292H557" stroke-width="1.3" marker-end="url(#f-b)"/>
 </svg>

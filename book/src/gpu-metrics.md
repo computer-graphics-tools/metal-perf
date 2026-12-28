@@ -44,6 +44,8 @@ Counters overlap. Don't add ALU, memory, and accelerator percentages to get 100%
 
 > **Important:** The APS hardware timeline takes a sample approximately every 20 µs. Kernels shorter than ~40–60 µs (`< 3` samples per dispatch) suffer heavy sampling aliasing. Treat an isolated limiter with `< 3` samples as inconclusive unless `metal-perf counters --dispatches` confirms it (`performance/commands/dispN/counters/compute_kernel`).
 
+![The profiler samples counters about every 20 microseconds. A kernel of 120 microseconds gets six samples. A kernel of 30 microseconds gets one, which is too few to trust.](images/counter-sampling.svg)
+
 See [counter architecture internals](counter-architecture.md) for the path through the driver, `GPURawCounter`, and `GTShaderProfiler`.
 
 ## Timing and source attribution

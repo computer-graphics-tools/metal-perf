@@ -30,6 +30,10 @@ The following table shows which tool answers each question.
 | What happens to presented frames? | `metalperftrace` | Layer and frame trends, not a per-dispatch metric for headless compute |
 | Is a candidate faster? | `metal-perf ab run` | Repeated, paired comparison without instrumentation |
 
+The roofline shows which limit applies to a kernel. Count the FLOP that it does for each byte it reads, and find that value on the horizontal axis. The following figure shows the values that `metal-perf roofline` measured on M5 Max:
+
+![The measured roofline of M5 Max. Below 27 FLOP per byte for FP32, or 53 for FP16, memory bandwidth of about 600 GB/s limits a kernel. Above that, compute limits it at 16.0 or 31.7 TFLOPS.](images/roofline.svg)
+
 Before a new investigation, find the installed tools and read their manuals:
 
 ```sh

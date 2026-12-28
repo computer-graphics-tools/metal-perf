@@ -78,6 +78,8 @@ For `fgemm16x16x16` with B transposed, lane `l` holds element `e` (0–7) of the
 - **Row:** `((l & 16) >> 2) + ((l >> 1) & 3) + (e / 4) × 8`
 - **Column:** `(l & 8) + (l & 1) × 4 + e % 4`
 
+![The 16 by 16 accumulator of fgemm16x16x16. Each lane holds two strips of four elements, eight rows apart. Lane 5 holds columns 4 to 7 of rows 2 and 10.](images/accumulator-lanes.svg)
+
 Each lane supplies the A and B operands for the same row index `r = ((l & 16) >> 2) + ((l >> 1) & 3)` and for `r + 8`: four K values of each row. The K values that a lane supplies only have to agree between A and B, because the product sums over K.
 
 ## Find where Apple calls them

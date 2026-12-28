@@ -16,7 +16,7 @@ The encodings and numerical forms on this page apply to the [reference configura
 
 A shader passes through several representations before it runs, and each one has its own identifiers.
 
-![Metal source becomes typed AIR, machine instructions, native shader bytes, and decoded instructions.](images/shader-translation.svg)
+![Metal source becomes typed AIR, machine instructions, and native shader bytes. A decoder turns the bytes back into readable instructions.](images/shader-translation.svg)
 
 The following table lists the terms this page uses, and what each one leaves open:
 
@@ -75,6 +75,8 @@ The compiler models whole and half registers that overlap. For `n` from 0 throug
 | `R1` | 107 | 2 | Does not overlap `R0` |
 | `R1L` | 427 | 2 | Bits 0–15 of `R1` |
 | `R1H` | 283 | 3 | Bits 16–31 of `R1` |
+
+![Register R0 is 32 bits wide. R0L names its bits 0 to 15 and R0H its bits 16 to 31. R1 is the next register and does not overlap R0. The encoding values are 0, 1, 2, and 3.](images/register-views.svg)
 
 `GPR16` contains 288 half-register names, and `GPR32` contains 144 whole-register names. These class sizes aren't physical allocation limits per thread. To learn what the registers of a shader cost, use pipeline statistics and occupancy measurements.
 

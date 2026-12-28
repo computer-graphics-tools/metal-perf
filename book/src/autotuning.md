@@ -69,6 +69,8 @@ GPU start and end feedback measures a complete GPU span without adding timestamp
 - **Records.** It samples `AppleSMC`, `PMP0`, and `GPU Stats` during each run and writes them to `telemetry.json`.
 - **Decides.** It evaluates `net_gain_pct = gain_pct - lambda_pct * max(0, delta_loc) / 100` in `summary.json`. The result is `inconclusive` if `GPU_CLTM` throttled a run that counts.
 
+![Four rounds of an A/B comparison with a cooldown before each run. The order alternates: baseline then candidate, then candidate then baseline. The first round is a warm-up and does not count.](images/ab-order.svg)
+
 ```sh
 metal-perf ab run \
   --variant 'baseline=<baseline command>' \

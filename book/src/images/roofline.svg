@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 368" role="img" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<title>The measured roofline of M5 Max. Below 27 FLOP per byte for FP32, or 53 for FP16, memory bandwidth of about 600 GB/s limits a kernel. Above that, compute limits it at 16.0 or 31.7 TFLOPS.</title>
+<style>.f-t{fill:#1d1d1f}.f-m{fill:#6e6e73}.f-k{fill:#2b2b2e}.f-w{fill:#fff}.f-l{stroke:#6e6e73;fill:none}.f-h{fill:none;stroke:#6e6e73}.f-d{fill:#6e6e73}.f-c{fill:#fff;stroke:#a5a5aa}.f-g{stroke:#58585c;fill:none}.f-i{stroke:#4a4a4e;fill:none}@media (prefers-color-scheme:dark){.f-t{fill:#f5f5f7}.f-m{fill:#a1a1a6}.f-l,.f-h{stroke:#b0b0b5}.f-d{fill:#b0b0b5}.f-c{fill:#1d1d1f;stroke:#6e6e73}.f-g{stroke:#8e8e93}}</style><defs><marker id="f-a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path class="f-h" d="M2 1l6.5 4L2 9" stroke-width="1.3"/></marker><marker id="f-b" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path class="f-i" d="M2 1l6.5 4L2 9" stroke-width="1.3"/></marker></defs>
+<path d="M70 292.18116275619906L564.5 60.4V300H70Z" fill="#86d8f7" fill-opacity=".45"/><path d="M564.5 60.4H710V300H564.5Z" fill="#d9e88f" fill-opacity=".6"/><path class="f-l" d="M70 30V300" stroke-width="1.5" stroke-dasharray="2 3"/>
+<text class="f-m" x="70" y="318.3" font-size="12" text-anchor="middle">0.25</text><path class="f-l" d="M198 30V300" stroke-width="1.5" stroke-dasharray="2 3"/>
+<text class="f-m" x="198" y="318.3" font-size="12" text-anchor="middle">1</text><path class="f-l" d="M326 30V300" stroke-width="1.5" stroke-dasharray="2 3"/>
+<text class="f-m" x="326" y="318.3" font-size="12" text-anchor="middle">4</text><path class="f-l" d="M454 30V300" stroke-width="1.5" stroke-dasharray="2 3"/>
+<text class="f-m" x="454" y="318.3" font-size="12" text-anchor="middle">16</text><path class="f-l" d="M582 30V300" stroke-width="1.5" stroke-dasharray="2 3"/>
+<text class="f-m" x="582" y="318.3" font-size="12" text-anchor="middle">64</text><path class="f-l" d="M710 30V300" stroke-width="1.5" stroke-dasharray="2 3"/>
+<text class="f-m" x="710" y="318.3" font-size="12" text-anchor="middle">256</text>
+<text class="f-m" x="60" y="274.3" font-size="12" text-anchor="end">0.25</text>
+<text class="f-m" x="60" y="214.3" font-size="12" text-anchor="end">1</text>
+<text class="f-m" x="60" y="154.3" font-size="12" text-anchor="end">4</text>
+<text class="f-m" x="60" y="94.3" font-size="12" text-anchor="end">16</text><path class="f-l" d="M70 300H710" stroke-width="1.3"/><path d="M70 292.18116275619906L564.5 60.4" stroke="#109be8" stroke-width="3.4" fill="none"/><path d="M564.5 60.4H710" stroke="#1f8a34" stroke-width="3.4"/><path d="M501.3 90.0H710" stroke="#1f8a34" stroke-width="2.2" stroke-dasharray="6 4"/>
+<text class="f-t" x="706" y="52.1" font-size="13" text-anchor="end" font-weight="600">FP16: 31.7 TFLOPS</text>
+<text class="f-t" x="706" y="108.7" font-size="13" text-anchor="end" font-weight="600">FP32: 16.0</text>
+<text class="f-t" x="262" y="167.1" font-size="13" text-anchor="middle" font-weight="600">About 600 GB/s</text>
+<text class="f-t" x="262" y="285.0" font-size="14" text-anchor="middle">Limited by memory</text>
+<text class="f-t" x="646" y="264.3" font-size="14" text-anchor="middle">Limited</text>
+<text class="f-t" x="646" y="281.8" font-size="14" text-anchor="middle">by compute</text>
+<text class="f-m" x="20" y="16.3" font-size="12" text-anchor="start">TFLOPS</text>
+<text class="f-m" x="390" y="342.3" font-size="12" text-anchor="middle">FLOP per byte read from memory</text>
+</svg>

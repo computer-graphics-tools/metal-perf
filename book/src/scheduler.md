@@ -8,7 +8,7 @@ Submitting work and scheduling instructions are two separate layers. Your app ma
 
 Because the layers are separate, reducing work on the CPU doesn't by itself improve how well shaders fill the GPU.
 
-![Host encoding and a command allocator fill a command buffer. The queue combines it with a residency set, then dispatches run as threadgroups and SIMD groups.](images/submission.svg)
+![Host encoding and a command allocator fill a command buffer. The queue combines it with a residency set. On the GPU, dispatches run as threadgroups and SIMD groups once their dependencies are met.](images/submission.svg)
 
 ## Manage commands and resources
 
@@ -28,6 +28,8 @@ For the full lifecycle, see [Understanding the Metal 4 core API](https://develop
 ## Encode every dependency
 
 In Metal 4, encoding two dispatches in order doesn't express every resource dependency between them. Use the synchronization primitive whose scope covers both the producer and the consumer. See [Resource synchronization](https://developer.apple.com/documentation/metal/resource-synchronization).
+
+![Dispatch A stores to a region of a buffer that dispatch B loads. Without synchronization the accesses overlap in time. A barrier makes dispatch B start after dispatch A finishes.](images/dispatch-dependency.svg)
 
 | Dependency | What to use | Common mistake |
 | --- | --- | --- |

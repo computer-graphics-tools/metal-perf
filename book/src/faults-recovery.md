@@ -69,6 +69,10 @@ Recovery keeps fault reporting, firmware coordination, and software completion s
 | Post-recovery resume | Host requires state 3, then publishes state 0 between memory barriers | Resuming doesn't mean that failed work ran successfully |
 | Forced stamp completion | Software can advance the primary and mirror stamp arrays and wake waiters | Stamp progress alone can't tell you that the GPU executed the command |
 
+Before and after the recovery phase, firmware and host take turns through one shared state value:
+
+![The recovery handshake. Firmware publishes state 1 and waits. The host publishes state 2, and the firmware recovery phase runs. Firmware publishes state 3 and waits. The host publishes state 0, and work resumes.](images/recovery-handshake.svg)
+
 Restart processing increments the counter that rejects stale recovery packets. Recovery also records the command error status, which is why you must check completion errors before you treat results as valid.
 
 ### Queue cleanup

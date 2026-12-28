@@ -1,16 +1,68 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 116" role="img" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" text-anchor="middle">
-<title>The output matrix divides into threadgroup tiles and SIMD group tiles, which accumulate over K, run an epilogue, and store the output.</title>
-<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M2 1l6 4-6 4" fill="none" stroke="#6e6e73" stroke-width="1.4"/></marker></defs>
-<rect width="760" height="116" rx="15" fill="#f5f5f7"/>
-<rect x="16" y="30" width="98" height="56" rx="6" fill="#6e6e70"/><text x="65" y="54" fill="#fff">Output</text><text x="65" y="72" fill="#fff">matrix</text>
-<rect x="142" y="30" width="98" height="56" rx="6" fill="#4543ab"/><text x="191" y="54" fill="#fff">Threadgroup</text><text x="191" y="72" fill="#fff">tiles</text>
-<rect x="268" y="30" width="98" height="56" rx="6" fill="#4543ab"/><text x="317" y="54" fill="#fff">SIMD group</text><text x="317" y="72" fill="#fff">tiles</text>
-<rect x="394" y="30" width="98" height="56" rx="6" fill="#4fa450"/><text x="443" y="54" fill="#fff">Accumulate</text><text x="443" y="72" fill="#fff">over K</text>
-<rect x="520" y="30" width="98" height="56" rx="6" fill="#4fa450"/><text x="569" y="54" fill="#fff">Elementwise</text><text x="569" y="72" fill="#fff">epilogue</text>
-<rect x="646" y="30" width="98" height="56" rx="6" fill="#cf4637"/><text x="695" y="54" fill="#fff">Output</text><text x="695" y="72" fill="#fff">store</text>
-<path d="M118 58H138" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
-<path d="M244 58H264" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
-<path d="M370 58H390" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
-<path d="M496 58H516" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
-<path d="M622 58H642" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 322" role="img" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<title>The output matrix divides into threadgroup tiles. Each threadgroup has 2 by 2 SIMD groups, and each SIMD group computes a 32 by 32 tile: it accumulates over K, applies the epilogue, and stores the result.</title>
+<style>.f-t{fill:#1d1d1f}.f-m{fill:#6e6e73}.f-k{fill:#2b2b2e}.f-w{fill:#fff}.f-l{stroke:#6e6e73;fill:none}.f-h{fill:none;stroke:#6e6e73}.f-d{fill:#6e6e73}.f-c{fill:#fff;stroke:#a5a5aa}.f-g{stroke:#58585c;fill:none}.f-i{stroke:#4a4a4e;fill:none}@media (prefers-color-scheme:dark){.f-t{fill:#f5f5f7}.f-m{fill:#a1a1a6}.f-l,.f-h{stroke:#b0b0b5}.f-d{fill:#b0b0b5}.f-c{fill:#1d1d1f;stroke:#6e6e73}.f-g{stroke:#8e8e93}}</style><defs><marker id="f-a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path class="f-h" d="M2 1l6.5 4L2 9" stroke-width="1.3"/></marker><marker id="f-b" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path class="f-i" d="M2 1l6.5 4L2 9" stroke-width="1.3"/></marker></defs>
+<text class="f-m" x="124" y="18.3" font-size="12" text-anchor="middle">Output matrix</text>
+<text class="f-m" x="412" y="18.3" font-size="12" text-anchor="middle">Threadgroup tile: 64 × 64</text>
+<text class="f-m" x="650" y="18.3" font-size="12" text-anchor="middle">SIMD group tile: 32 × 32</text><rect x="40" y="34" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="68" y="34" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="96" y="34" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="124" y="34" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="152" y="34" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="180" y="34" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="40" y="62" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="68" y="62" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="96" y="62" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="124" y="62" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="152" y="62" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="180" y="62" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="40" y="90" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="68" y="90" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="96" y="90" width="28" height="28" fill="#afe7ed" stroke="#6fb9c2" stroke-width=".8"/>
+<rect x="124" y="90" width="28" height="28" fill="#afe7ed" stroke="#6fb9c2" stroke-width=".8"/>
+<rect x="152" y="90" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="180" y="90" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="40" y="118" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="68" y="118" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="96" y="118" width="28" height="28" fill="#afe7ed" stroke="#6fb9c2" stroke-width=".8"/>
+<rect x="124" y="118" width="28" height="28" fill="#afe7ed" stroke="#6fb9c2" stroke-width=".8"/>
+<rect x="152" y="118" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="180" y="118" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="40" y="146" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="68" y="146" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="96" y="146" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="124" y="146" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="152" y="146" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="180" y="146" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="40" y="174" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="68" y="174" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="96" y="174" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="124" y="174" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="152" y="174" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="180" y="174" width="28" height="28" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect class="f-g" x="40" y="34" width="56" height="56" stroke-width="1.8"/>
+<rect class="f-g" x="96" y="34" width="56" height="56" stroke-width="1.8"/>
+<rect class="f-g" x="152" y="34" width="56" height="56" stroke-width="1.8"/>
+<rect class="f-g" x="40" y="90" width="56" height="56" stroke-width="1.8"/>
+<rect class="f-g" x="96" y="90" width="56" height="56" stroke-width="1.8"/>
+<rect class="f-g" x="152" y="90" width="56" height="56" stroke-width="1.8"/>
+<rect class="f-g" x="40" y="146" width="56" height="56" stroke-width="1.8"/>
+<rect class="f-g" x="96" y="146" width="56" height="56" stroke-width="1.8"/>
+<rect class="f-g" x="152" y="146" width="56" height="56" stroke-width="1.8"/><path class="f-l" d="M152 90L328 34M152 146L328 202" stroke-width="1.3"/>
+<rect x="328" y="34" width="84" height="84" rx="0" fill="#ffd5da" stroke="#d99aa2"/>
+<text class="f-k" x="370" y="72.6" font-size="13" text-anchor="middle">SIMD</text>
+<text class="f-k" x="370" y="88.8" font-size="13" text-anchor="middle">group 0</text><rect x="412" y="34" width="84" height="84" rx="0" fill="#afe7ed" stroke="#6fb9c2"/>
+<text class="f-k" x="454" y="72.6" font-size="13" text-anchor="middle">SIMD</text>
+<text class="f-k" x="454" y="88.8" font-size="13" text-anchor="middle">group 1</text><rect x="328" y="118" width="84" height="84" rx="0" fill="#d9e88f" stroke="#a3b84a"/>
+<text class="f-k" x="370" y="156.6" font-size="13" text-anchor="middle">SIMD</text>
+<text class="f-k" x="370" y="172.8" font-size="13" text-anchor="middle">group 2</text><rect x="412" y="118" width="84" height="84" rx="0" fill="#ffe0cb" stroke="#d9ab8b"/>
+<text class="f-k" x="454" y="156.6" font-size="13" text-anchor="middle">SIMD</text>
+<text class="f-k" x="454" y="172.8" font-size="13" text-anchor="middle">group 3</text><rect class="f-g" x="328" y="34" width="168" height="168" stroke-width="1.8"/><path class="f-l" d="M496 34L586 54M496 118L586 182" stroke-width="1.3"/>
+<rect x="586" y="54" width="128" height="128" fill="#afe7ed"/><path d="M590 54v128M586 58h128M594 54v128M586 62h128M598 54v128M586 66h128M602 54v128M586 70h128M606 54v128M586 74h128M610 54v128M586 78h128M614 54v128M586 82h128M618 54v128M586 86h128M622 54v128M586 90h128M626 54v128M586 94h128M630 54v128M586 98h128M634 54v128M586 102h128M638 54v128M586 106h128M642 54v128M586 110h128M646 54v128M586 114h128M650 54v128M586 118h128M654 54v128M586 122h128M658 54v128M586 126h128M662 54v128M586 130h128M666 54v128M586 134h128M670 54v128M586 138h128M674 54v128M586 142h128M678 54v128M586 146h128M682 54v128M586 150h128M686 54v128M586 154h128M690 54v128M586 158h128M694 54v128M586 162h128M698 54v128M586 166h128M702 54v128M586 170h128M706 54v128M586 174h128M710 54v128M586 178h128" stroke="#6fb9c2" stroke-width=".7"/>
+<rect class="f-g" x="586" y="54" width="128" height="128" stroke-width="1.8"/>
+<rect x="100" y="262" width="152" height="44" rx="4" fill="#86d8f7" stroke="#4aaedb"/>
+<text class="f-k" x="176" y="288.9" font-size="13.5" text-anchor="middle">Accumulate over K</text><rect x="306" y="262" width="152" height="44" rx="4" fill="#d9e88f" stroke="#a3b84a"/>
+<text class="f-k" x="382" y="288.9" font-size="13.5" text-anchor="middle">Apply the epilogue</text><path d="M256 284L293.0 284.0" stroke="#ff7a0f" stroke-width="3.4"/><path d="M302 284L293.0 289.5L293.0 278.5Z" fill="#ff7a0f"/>
+<rect x="512" y="262" width="152" height="44" rx="4" fill="#f790b6" stroke="#d2146f"/>
+<text class="f-k" x="588" y="288.9" font-size="13.5" text-anchor="middle">Store the output</text><path d="M462 284L499.0 284.0" stroke="#ff7a0f" stroke-width="3.4"/><path d="M508 284L499.0 289.5L499.0 278.5Z" fill="#ff7a0f"/>
+<text class="f-m" x="380" y="244.3" font-size="12" text-anchor="middle">Every SIMD group does this for its own tile</text>
 </svg>

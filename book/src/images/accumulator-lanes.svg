@@ -1,0 +1,365 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 520" role="img" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<title>The 16 by 16 accumulator of fgemm16x16x16. Each lane holds two strips of four elements, eight rows apart. Lane 5 holds columns 4 to 7 of rows 2 and 10.</title>
+<style>.f-t{fill:#1d1d1f}.f-m{fill:#6e6e73}.f-k{fill:#2b2b2e}.f-w{fill:#fff}.f-l{stroke:#6e6e73;fill:none}.f-h{fill:none;stroke:#6e6e73}.f-d{fill:#6e6e73}.f-c{fill:#fff;stroke:#a5a5aa}.f-g{stroke:#58585c;fill:none}.f-i{stroke:#4a4a4e;fill:none}@media (prefers-color-scheme:dark){.f-t{fill:#f5f5f7}.f-m{fill:#a1a1a6}.f-l,.f-h{stroke:#b0b0b5}.f-d{fill:#b0b0b5}.f-c{fill:#1d1d1f;stroke:#6e6e73}.f-g{stroke:#8e8e93}}</style><defs><marker id="f-a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path class="f-h" d="M2 1l6.5 4L2 9" stroke-width="1.3"/></marker><marker id="f-b" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path class="f-i" d="M2 1l6.5 4L2 9" stroke-width="1.3"/></marker></defs>
+<rect class="f-c" x="120" y="34" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="148" y="34" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="176" y="34" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="204" y="34" width="28" height="28" stroke-width=".8"/>
+<rect x="120" y="34" width="116" height="28" rx="0" fill="#ffd5da" stroke="#d99aa2"/>
+<text class="f-k" x="178" y="52.3" font-size="12" text-anchor="middle">Lane 0</text><rect class="f-c" x="120" y="258" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="148" y="258" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="176" y="258" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="204" y="258" width="28" height="28" stroke-width=".8"/>
+<rect x="120" y="258" width="116" height="28" rx="0" fill="#ffd5da" stroke="#d99aa2"/>
+<text class="f-k" x="178" y="276.3" font-size="12" text-anchor="middle">Lane 0</text><rect class="f-c" x="236" y="34" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="264" y="34" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="292" y="34" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="320" y="34" width="28" height="28" stroke-width=".8"/>
+<rect x="236" y="34" width="116" height="28" rx="0" fill="#ffd5da" stroke="#d99aa2"/>
+<text class="f-k" x="294" y="52.3" font-size="12" text-anchor="middle">Lane 1</text><rect class="f-c" x="236" y="258" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="264" y="258" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="292" y="258" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="320" y="258" width="28" height="28" stroke-width=".8"/>
+<rect x="236" y="258" width="116" height="28" rx="0" fill="#ffd5da" stroke="#d99aa2"/>
+<text class="f-k" x="294" y="276.3" font-size="12" text-anchor="middle">Lane 1</text><rect class="f-c" x="120" y="62" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="148" y="62" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="176" y="62" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="204" y="62" width="28" height="28" stroke-width=".8"/>
+<rect x="120" y="62" width="116" height="28" rx="0" fill="#afe7ed" stroke="#6fb9c2"/>
+<text class="f-k" x="178" y="80.3" font-size="12" text-anchor="middle">Lane 2</text><rect class="f-c" x="120" y="286" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="148" y="286" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="176" y="286" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="204" y="286" width="28" height="28" stroke-width=".8"/>
+<rect x="120" y="286" width="116" height="28" rx="0" fill="#afe7ed" stroke="#6fb9c2"/>
+<text class="f-k" x="178" y="304.3" font-size="12" text-anchor="middle">Lane 2</text><rect class="f-c" x="236" y="62" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="264" y="62" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="292" y="62" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="320" y="62" width="28" height="28" stroke-width=".8"/>
+<rect x="236" y="62" width="116" height="28" rx="0" fill="#afe7ed" stroke="#6fb9c2"/>
+<text class="f-k" x="294" y="80.3" font-size="12" text-anchor="middle">Lane 3</text><rect class="f-c" x="236" y="286" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="264" y="286" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="292" y="286" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="320" y="286" width="28" height="28" stroke-width=".8"/>
+<rect x="236" y="286" width="116" height="28" rx="0" fill="#afe7ed" stroke="#6fb9c2"/>
+<text class="f-k" x="294" y="304.3" font-size="12" text-anchor="middle">Lane 3</text><rect class="f-c" x="120" y="90" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="148" y="90" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="176" y="90" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="204" y="90" width="28" height="28" stroke-width=".8"/>
+<rect x="120" y="90" width="116" height="28" rx="0" fill="#d9e88f" stroke="#a3b84a"/>
+<text class="f-k" x="178" y="108.3" font-size="12" text-anchor="middle">Lane 4</text><rect class="f-c" x="120" y="314" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="148" y="314" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="176" y="314" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="204" y="314" width="28" height="28" stroke-width=".8"/>
+<rect x="120" y="314" width="116" height="28" rx="0" fill="#d9e88f" stroke="#a3b84a"/>
+<text class="f-k" x="178" y="332.3" font-size="12" text-anchor="middle">Lane 4</text><rect class="f-c" x="236" y="90" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="264" y="90" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="292" y="90" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="320" y="90" width="28" height="28" stroke-width=".8"/>
+<rect x="236" y="90" width="116" height="28" rx="0" fill="#e7222a" stroke="#b3141b"/>
+<text class="f-w" x="294" y="108.3" font-size="12" text-anchor="middle" font-weight="600">Lane 5</text><rect class="f-c" x="236" y="314" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="264" y="314" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="292" y="314" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="320" y="314" width="28" height="28" stroke-width=".8"/>
+<rect x="236" y="314" width="116" height="28" rx="0" fill="#e7222a" stroke="#b3141b"/>
+<text class="f-w" x="294" y="332.3" font-size="12" text-anchor="middle" font-weight="600">Lane 5</text><rect class="f-c" x="120" y="118" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="148" y="118" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="176" y="118" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="204" y="118" width="28" height="28" stroke-width=".8"/>
+<rect x="120" y="118" width="116" height="28" rx="0" fill="#ffe0cb" stroke="#d9ab8b"/>
+<text class="f-k" x="178" y="136.3" font-size="12" text-anchor="middle">Lane 6</text><rect class="f-c" x="120" y="342" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="148" y="342" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="176" y="342" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="204" y="342" width="28" height="28" stroke-width=".8"/>
+<rect x="120" y="342" width="116" height="28" rx="0" fill="#ffe0cb" stroke="#d9ab8b"/>
+<text class="f-k" x="178" y="360.3" font-size="12" text-anchor="middle">Lane 6</text><rect class="f-c" x="236" y="118" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="264" y="118" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="292" y="118" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="320" y="118" width="28" height="28" stroke-width=".8"/>
+<rect x="236" y="118" width="116" height="28" rx="0" fill="#ffe0cb" stroke="#d9ab8b"/>
+<text class="f-k" x="294" y="136.3" font-size="12" text-anchor="middle">Lane 7</text><rect class="f-c" x="236" y="342" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="264" y="342" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="292" y="342" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="320" y="342" width="28" height="28" stroke-width=".8"/>
+<rect x="236" y="342" width="116" height="28" rx="0" fill="#ffe0cb" stroke="#d9ab8b"/>
+<text class="f-k" x="294" y="360.3" font-size="12" text-anchor="middle">Lane 7</text><rect class="f-c" x="352" y="34" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="380" y="34" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="408" y="34" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="436" y="34" width="28" height="28" stroke-width=".8"/>
+<rect x="352" y="34" width="116" height="28" rx="0" fill="#d6d8e6" stroke="#9a9db8"/>
+<text class="f-k" x="410" y="52.3" font-size="12" text-anchor="middle">Lane 8</text><rect class="f-c" x="352" y="258" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="380" y="258" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="408" y="258" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="436" y="258" width="28" height="28" stroke-width=".8"/>
+<rect x="352" y="258" width="116" height="28" rx="0" fill="#d6d8e6" stroke="#9a9db8"/>
+<text class="f-k" x="410" y="276.3" font-size="12" text-anchor="middle">Lane 8</text><rect class="f-c" x="468" y="34" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="496" y="34" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="524" y="34" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="552" y="34" width="28" height="28" stroke-width=".8"/>
+<rect x="468" y="34" width="116" height="28" rx="0" fill="#d6d8e6" stroke="#9a9db8"/>
+<text class="f-k" x="526" y="52.3" font-size="12" text-anchor="middle">Lane 9</text><rect class="f-c" x="468" y="258" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="496" y="258" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="524" y="258" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="552" y="258" width="28" height="28" stroke-width=".8"/>
+<rect x="468" y="258" width="116" height="28" rx="0" fill="#d6d8e6" stroke="#9a9db8"/>
+<text class="f-k" x="526" y="276.3" font-size="12" text-anchor="middle">Lane 9</text><rect class="f-c" x="352" y="62" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="380" y="62" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="408" y="62" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="436" y="62" width="28" height="28" stroke-width=".8"/>
+<rect x="352" y="62" width="116" height="28" rx="0" fill="#ecf0a0" stroke="#c3c95c"/>
+<text class="f-k" x="410" y="80.3" font-size="12" text-anchor="middle">Lane 10</text><rect class="f-c" x="352" y="286" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="380" y="286" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="408" y="286" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="436" y="286" width="28" height="28" stroke-width=".8"/>
+<rect x="352" y="286" width="116" height="28" rx="0" fill="#ecf0a0" stroke="#c3c95c"/>
+<text class="f-k" x="410" y="304.3" font-size="12" text-anchor="middle">Lane 10</text><rect class="f-c" x="468" y="62" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="496" y="62" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="524" y="62" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="552" y="62" width="28" height="28" stroke-width=".8"/>
+<rect x="468" y="62" width="116" height="28" rx="0" fill="#ecf0a0" stroke="#c3c95c"/>
+<text class="f-k" x="526" y="80.3" font-size="12" text-anchor="middle">Lane 11</text><rect class="f-c" x="468" y="286" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="496" y="286" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="524" y="286" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="552" y="286" width="28" height="28" stroke-width=".8"/>
+<rect x="468" y="286" width="116" height="28" rx="0" fill="#ecf0a0" stroke="#c3c95c"/>
+<text class="f-k" x="526" y="304.3" font-size="12" text-anchor="middle">Lane 11</text><rect class="f-c" x="352" y="90" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="380" y="90" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="408" y="90" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="436" y="90" width="28" height="28" stroke-width=".8"/>
+<rect x="352" y="90" width="116" height="28" rx="0" fill="#86d8f7" stroke="#4aaedb"/>
+<text class="f-k" x="410" y="108.3" font-size="12" text-anchor="middle">Lane 12</text><rect class="f-c" x="352" y="314" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="380" y="314" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="408" y="314" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="436" y="314" width="28" height="28" stroke-width=".8"/>
+<rect x="352" y="314" width="116" height="28" rx="0" fill="#86d8f7" stroke="#4aaedb"/>
+<text class="f-k" x="410" y="332.3" font-size="12" text-anchor="middle">Lane 12</text><rect class="f-c" x="468" y="90" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="496" y="90" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="524" y="90" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="552" y="90" width="28" height="28" stroke-width=".8"/>
+<rect x="468" y="90" width="116" height="28" rx="0" fill="#86d8f7" stroke="#4aaedb"/>
+<text class="f-k" x="526" y="108.3" font-size="12" text-anchor="middle">Lane 13</text><rect class="f-c" x="468" y="314" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="496" y="314" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="524" y="314" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="552" y="314" width="28" height="28" stroke-width=".8"/>
+<rect x="468" y="314" width="116" height="28" rx="0" fill="#86d8f7" stroke="#4aaedb"/>
+<text class="f-k" x="526" y="332.3" font-size="12" text-anchor="middle">Lane 13</text><rect class="f-c" x="352" y="118" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="380" y="118" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="408" y="118" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="436" y="118" width="28" height="28" stroke-width=".8"/>
+<rect x="352" y="118" width="116" height="28" rx="0" fill="#ffc3a5" stroke="#3f86c4"/>
+<text class="f-k" x="410" y="136.3" font-size="12" text-anchor="middle">Lane 14</text><rect class="f-c" x="352" y="342" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="380" y="342" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="408" y="342" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="436" y="342" width="28" height="28" stroke-width=".8"/>
+<rect x="352" y="342" width="116" height="28" rx="0" fill="#ffc3a5" stroke="#3f86c4"/>
+<text class="f-k" x="410" y="360.3" font-size="12" text-anchor="middle">Lane 14</text><rect class="f-c" x="468" y="118" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="496" y="118" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="524" y="118" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="552" y="118" width="28" height="28" stroke-width=".8"/>
+<rect x="468" y="118" width="116" height="28" rx="0" fill="#ffc3a5" stroke="#3f86c4"/>
+<text class="f-k" x="526" y="136.3" font-size="12" text-anchor="middle">Lane 15</text><rect class="f-c" x="468" y="342" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="496" y="342" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="524" y="342" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="552" y="342" width="28" height="28" stroke-width=".8"/>
+<rect x="468" y="342" width="116" height="28" rx="0" fill="#ffc3a5" stroke="#3f86c4"/>
+<text class="f-k" x="526" y="360.3" font-size="12" text-anchor="middle">Lane 15</text><rect class="f-c" x="120" y="146" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="148" y="146" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="176" y="146" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="204" y="146" width="28" height="28" stroke-width=".8"/>
+<rect x="120" y="146" width="116" height="28" rx="0" fill="#ffd5da" stroke="#d99aa2"/>
+<text class="f-k" x="178" y="164.3" font-size="12" text-anchor="middle">Lane 16</text><rect class="f-c" x="120" y="370" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="148" y="370" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="176" y="370" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="204" y="370" width="28" height="28" stroke-width=".8"/>
+<rect x="120" y="370" width="116" height="28" rx="0" fill="#ffd5da" stroke="#d99aa2"/>
+<text class="f-k" x="178" y="388.3" font-size="12" text-anchor="middle">Lane 16</text><rect class="f-c" x="236" y="146" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="264" y="146" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="292" y="146" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="320" y="146" width="28" height="28" stroke-width=".8"/>
+<rect x="236" y="146" width="116" height="28" rx="0" fill="#ffd5da" stroke="#d99aa2"/>
+<text class="f-k" x="294" y="164.3" font-size="12" text-anchor="middle">Lane 17</text><rect class="f-c" x="236" y="370" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="264" y="370" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="292" y="370" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="320" y="370" width="28" height="28" stroke-width=".8"/>
+<rect x="236" y="370" width="116" height="28" rx="0" fill="#ffd5da" stroke="#d99aa2"/>
+<text class="f-k" x="294" y="388.3" font-size="12" text-anchor="middle">Lane 17</text><rect class="f-c" x="120" y="174" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="148" y="174" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="176" y="174" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="204" y="174" width="28" height="28" stroke-width=".8"/>
+<rect x="120" y="174" width="116" height="28" rx="0" fill="#afe7ed" stroke="#6fb9c2"/>
+<text class="f-k" x="178" y="192.3" font-size="12" text-anchor="middle">Lane 18</text><rect class="f-c" x="120" y="398" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="148" y="398" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="176" y="398" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="204" y="398" width="28" height="28" stroke-width=".8"/>
+<rect x="120" y="398" width="116" height="28" rx="0" fill="#afe7ed" stroke="#6fb9c2"/>
+<text class="f-k" x="178" y="416.3" font-size="12" text-anchor="middle">Lane 18</text><rect class="f-c" x="236" y="174" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="264" y="174" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="292" y="174" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="320" y="174" width="28" height="28" stroke-width=".8"/>
+<rect x="236" y="174" width="116" height="28" rx="0" fill="#afe7ed" stroke="#6fb9c2"/>
+<text class="f-k" x="294" y="192.3" font-size="12" text-anchor="middle">Lane 19</text><rect class="f-c" x="236" y="398" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="264" y="398" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="292" y="398" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="320" y="398" width="28" height="28" stroke-width=".8"/>
+<rect x="236" y="398" width="116" height="28" rx="0" fill="#afe7ed" stroke="#6fb9c2"/>
+<text class="f-k" x="294" y="416.3" font-size="12" text-anchor="middle">Lane 19</text><rect class="f-c" x="120" y="202" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="148" y="202" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="176" y="202" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="204" y="202" width="28" height="28" stroke-width=".8"/>
+<rect x="120" y="202" width="116" height="28" rx="0" fill="#d9e88f" stroke="#a3b84a"/>
+<text class="f-k" x="178" y="220.3" font-size="12" text-anchor="middle">Lane 20</text><rect class="f-c" x="120" y="426" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="148" y="426" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="176" y="426" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="204" y="426" width="28" height="28" stroke-width=".8"/>
+<rect x="120" y="426" width="116" height="28" rx="0" fill="#d9e88f" stroke="#a3b84a"/>
+<text class="f-k" x="178" y="444.3" font-size="12" text-anchor="middle">Lane 20</text><rect class="f-c" x="236" y="202" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="264" y="202" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="292" y="202" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="320" y="202" width="28" height="28" stroke-width=".8"/>
+<rect x="236" y="202" width="116" height="28" rx="0" fill="#d9e88f" stroke="#a3b84a"/>
+<text class="f-k" x="294" y="220.3" font-size="12" text-anchor="middle">Lane 21</text><rect class="f-c" x="236" y="426" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="264" y="426" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="292" y="426" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="320" y="426" width="28" height="28" stroke-width=".8"/>
+<rect x="236" y="426" width="116" height="28" rx="0" fill="#d9e88f" stroke="#a3b84a"/>
+<text class="f-k" x="294" y="444.3" font-size="12" text-anchor="middle">Lane 21</text><rect class="f-c" x="120" y="230" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="148" y="230" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="176" y="230" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="204" y="230" width="28" height="28" stroke-width=".8"/>
+<rect x="120" y="230" width="116" height="28" rx="0" fill="#ffe0cb" stroke="#d9ab8b"/>
+<text class="f-k" x="178" y="248.3" font-size="12" text-anchor="middle">Lane 22</text><rect class="f-c" x="120" y="454" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="148" y="454" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="176" y="454" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="204" y="454" width="28" height="28" stroke-width=".8"/>
+<rect x="120" y="454" width="116" height="28" rx="0" fill="#ffe0cb" stroke="#d9ab8b"/>
+<text class="f-k" x="178" y="472.3" font-size="12" text-anchor="middle">Lane 22</text><rect class="f-c" x="236" y="230" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="264" y="230" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="292" y="230" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="320" y="230" width="28" height="28" stroke-width=".8"/>
+<rect x="236" y="230" width="116" height="28" rx="0" fill="#ffe0cb" stroke="#d9ab8b"/>
+<text class="f-k" x="294" y="248.3" font-size="12" text-anchor="middle">Lane 23</text><rect class="f-c" x="236" y="454" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="264" y="454" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="292" y="454" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="320" y="454" width="28" height="28" stroke-width=".8"/>
+<rect x="236" y="454" width="116" height="28" rx="0" fill="#ffe0cb" stroke="#d9ab8b"/>
+<text class="f-k" x="294" y="472.3" font-size="12" text-anchor="middle">Lane 23</text><rect class="f-c" x="352" y="146" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="380" y="146" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="408" y="146" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="436" y="146" width="28" height="28" stroke-width=".8"/>
+<rect x="352" y="146" width="116" height="28" rx="0" fill="#d6d8e6" stroke="#9a9db8"/>
+<text class="f-k" x="410" y="164.3" font-size="12" text-anchor="middle">Lane 24</text><rect class="f-c" x="352" y="370" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="380" y="370" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="408" y="370" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="436" y="370" width="28" height="28" stroke-width=".8"/>
+<rect x="352" y="370" width="116" height="28" rx="0" fill="#d6d8e6" stroke="#9a9db8"/>
+<text class="f-k" x="410" y="388.3" font-size="12" text-anchor="middle">Lane 24</text><rect class="f-c" x="468" y="146" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="496" y="146" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="524" y="146" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="552" y="146" width="28" height="28" stroke-width=".8"/>
+<rect x="468" y="146" width="116" height="28" rx="0" fill="#d6d8e6" stroke="#9a9db8"/>
+<text class="f-k" x="526" y="164.3" font-size="12" text-anchor="middle">Lane 25</text><rect class="f-c" x="468" y="370" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="496" y="370" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="524" y="370" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="552" y="370" width="28" height="28" stroke-width=".8"/>
+<rect x="468" y="370" width="116" height="28" rx="0" fill="#d6d8e6" stroke="#9a9db8"/>
+<text class="f-k" x="526" y="388.3" font-size="12" text-anchor="middle">Lane 25</text><rect class="f-c" x="352" y="174" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="380" y="174" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="408" y="174" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="436" y="174" width="28" height="28" stroke-width=".8"/>
+<rect x="352" y="174" width="116" height="28" rx="0" fill="#ecf0a0" stroke="#c3c95c"/>
+<text class="f-k" x="410" y="192.3" font-size="12" text-anchor="middle">Lane 26</text><rect class="f-c" x="352" y="398" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="380" y="398" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="408" y="398" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="436" y="398" width="28" height="28" stroke-width=".8"/>
+<rect x="352" y="398" width="116" height="28" rx="0" fill="#ecf0a0" stroke="#c3c95c"/>
+<text class="f-k" x="410" y="416.3" font-size="12" text-anchor="middle">Lane 26</text><rect class="f-c" x="468" y="174" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="496" y="174" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="524" y="174" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="552" y="174" width="28" height="28" stroke-width=".8"/>
+<rect x="468" y="174" width="116" height="28" rx="0" fill="#ecf0a0" stroke="#c3c95c"/>
+<text class="f-k" x="526" y="192.3" font-size="12" text-anchor="middle">Lane 27</text><rect class="f-c" x="468" y="398" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="496" y="398" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="524" y="398" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="552" y="398" width="28" height="28" stroke-width=".8"/>
+<rect x="468" y="398" width="116" height="28" rx="0" fill="#ecf0a0" stroke="#c3c95c"/>
+<text class="f-k" x="526" y="416.3" font-size="12" text-anchor="middle">Lane 27</text><rect class="f-c" x="352" y="202" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="380" y="202" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="408" y="202" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="436" y="202" width="28" height="28" stroke-width=".8"/>
+<rect x="352" y="202" width="116" height="28" rx="0" fill="#86d8f7" stroke="#4aaedb"/>
+<text class="f-k" x="410" y="220.3" font-size="12" text-anchor="middle">Lane 28</text><rect class="f-c" x="352" y="426" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="380" y="426" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="408" y="426" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="436" y="426" width="28" height="28" stroke-width=".8"/>
+<rect x="352" y="426" width="116" height="28" rx="0" fill="#86d8f7" stroke="#4aaedb"/>
+<text class="f-k" x="410" y="444.3" font-size="12" text-anchor="middle">Lane 28</text><rect class="f-c" x="468" y="202" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="496" y="202" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="524" y="202" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="552" y="202" width="28" height="28" stroke-width=".8"/>
+<rect x="468" y="202" width="116" height="28" rx="0" fill="#86d8f7" stroke="#4aaedb"/>
+<text class="f-k" x="526" y="220.3" font-size="12" text-anchor="middle">Lane 29</text><rect class="f-c" x="468" y="426" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="496" y="426" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="524" y="426" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="552" y="426" width="28" height="28" stroke-width=".8"/>
+<rect x="468" y="426" width="116" height="28" rx="0" fill="#86d8f7" stroke="#4aaedb"/>
+<text class="f-k" x="526" y="444.3" font-size="12" text-anchor="middle">Lane 29</text><rect class="f-c" x="352" y="230" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="380" y="230" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="408" y="230" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="436" y="230" width="28" height="28" stroke-width=".8"/>
+<rect x="352" y="230" width="116" height="28" rx="0" fill="#ffc3a5" stroke="#3f86c4"/>
+<text class="f-k" x="410" y="248.3" font-size="12" text-anchor="middle">Lane 30</text><rect class="f-c" x="352" y="454" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="380" y="454" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="408" y="454" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="436" y="454" width="28" height="28" stroke-width=".8"/>
+<rect x="352" y="454" width="116" height="28" rx="0" fill="#ffc3a5" stroke="#3f86c4"/>
+<text class="f-k" x="410" y="472.3" font-size="12" text-anchor="middle">Lane 30</text><rect class="f-c" x="468" y="230" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="496" y="230" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="524" y="230" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="552" y="230" width="28" height="28" stroke-width=".8"/>
+<rect x="468" y="230" width="116" height="28" rx="0" fill="#ffc3a5" stroke="#3f86c4"/>
+<text class="f-k" x="526" y="248.3" font-size="12" text-anchor="middle">Lane 31</text><rect class="f-c" x="468" y="454" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="496" y="454" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="524" y="454" width="28" height="28" stroke-width=".8"/>
+<rect class="f-c" x="552" y="454" width="28" height="28" stroke-width=".8"/>
+<rect x="468" y="454" width="116" height="28" rx="0" fill="#ffc3a5" stroke="#3f86c4"/>
+<text class="f-k" x="526" y="472.3" font-size="12" text-anchor="middle">Lane 31</text><rect class="f-g" x="120" y="34" width="464" height="224" stroke-width="1.8"/>
+<rect class="f-g" x="120" y="258" width="464" height="224" stroke-width="1.8"/>
+<text class="f-m" x="134.5" y="26.0" font-size="11" text-anchor="middle">0</text>
+<text class="f-m" x="108" y="52.0" font-size="11" text-anchor="end">0</text>
+<text class="f-m" x="163.5" y="26.0" font-size="11" text-anchor="middle">1</text>
+<text class="f-m" x="108" y="80.0" font-size="11" text-anchor="end">1</text>
+<text class="f-m" x="192.5" y="26.0" font-size="11" text-anchor="middle">2</text>
+<text class="f-m" x="108" y="108.0" font-size="11" text-anchor="end">2</text>
+<text class="f-m" x="221.5" y="26.0" font-size="11" text-anchor="middle">3</text>
+<text class="f-m" x="108" y="136.0" font-size="11" text-anchor="end">3</text>
+<text class="f-m" x="250.5" y="26.0" font-size="11" text-anchor="middle">4</text>
+<text class="f-m" x="108" y="164.0" font-size="11" text-anchor="end">4</text>
+<text class="f-m" x="279.5" y="26.0" font-size="11" text-anchor="middle">5</text>
+<text class="f-m" x="108" y="192.0" font-size="11" text-anchor="end">5</text>
+<text class="f-m" x="308.5" y="26.0" font-size="11" text-anchor="middle">6</text>
+<text class="f-m" x="108" y="220.0" font-size="11" text-anchor="end">6</text>
+<text class="f-m" x="337.5" y="26.0" font-size="11" text-anchor="middle">7</text>
+<text class="f-m" x="108" y="248.0" font-size="11" text-anchor="end">7</text>
+<text class="f-m" x="366.5" y="26.0" font-size="11" text-anchor="middle">8</text>
+<text class="f-m" x="108" y="276.0" font-size="11" text-anchor="end">8</text>
+<text class="f-m" x="395.5" y="26.0" font-size="11" text-anchor="middle">9</text>
+<text class="f-m" x="108" y="304.0" font-size="11" text-anchor="end">9</text>
+<text class="f-m" x="424.5" y="26.0" font-size="11" text-anchor="middle">10</text>
+<text class="f-m" x="108" y="332.0" font-size="11" text-anchor="end">10</text>
+<text class="f-m" x="453.5" y="26.0" font-size="11" text-anchor="middle">11</text>
+<text class="f-m" x="108" y="360.0" font-size="11" text-anchor="end">11</text>
+<text class="f-m" x="482.5" y="26.0" font-size="11" text-anchor="middle">12</text>
+<text class="f-m" x="108" y="388.0" font-size="11" text-anchor="end">12</text>
+<text class="f-m" x="511.5" y="26.0" font-size="11" text-anchor="middle">13</text>
+<text class="f-m" x="108" y="416.0" font-size="11" text-anchor="end">13</text>
+<text class="f-m" x="540.5" y="26.0" font-size="11" text-anchor="middle">14</text>
+<text class="f-m" x="108" y="444.0" font-size="11" text-anchor="end">14</text>
+<text class="f-m" x="569.5" y="26.0" font-size="11" text-anchor="middle">15</text>
+<text class="f-m" x="108" y="472.0" font-size="11" text-anchor="end">15</text>
+<text class="f-m" x="352" y="10.3" font-size="12" text-anchor="middle">Column</text>
+<text class="f-m" x="80" y="262.3" font-size="12" text-anchor="end">Row</text>
+<text class="f-t" x="600" y="142.6" font-size="13" text-anchor="start">Elements 0–3</text>
+<text class="f-t" x="600" y="158.8" font-size="13" text-anchor="start">of each lane</text>
+<text class="f-t" x="600" y="366.6" font-size="13" text-anchor="start">Elements 4–7</text>
+<text class="f-t" x="600" y="382.8" font-size="13" text-anchor="start">of each lane</text>
+<text class="f-m" x="352" y="506.3" font-size="12" text-anchor="middle">Lane 5, in red, holds row 2 and row 10, columns 4–7</text>
+</svg>

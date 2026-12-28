@@ -8,7 +8,7 @@ Your source describes operations and memory rules. The compiler specializes thos
 
 Optimize the compiled pipeline that your workload runs. An AIR call, a source-level vector, or an offline binary doesn't tell you the execution cost by itself.
 
-![MSL source compiles to an AIR module, is packaged in a Metal library, and becomes a specialized pipeline together with runtime implementations.](images/compilation.svg)
+![MSL source compiles to an AIR module, is packaged in a Metal library, and becomes a specialized pipeline together with runtime implementations. The pipeline runs on the GPU.](images/compilation.svg)
 
 ## Know what each representation shows
 

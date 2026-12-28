@@ -6,6 +6,8 @@ Learn which parts of an M5 GPU your kernel uses, and which limits it must respec
 
 An Apple GPU runs many SIMD groups at once. They share the arithmetic units, the memory system, and the storage on the chip. M5 adds a Neural Accelerator to each GPU core. This matrix hardware is separate from the CPU's matrix coprocessor and from the Neural Engine. For Apple's introduction, see [the M5 machine learning overview](https://developer.apple.com/videos/play/tech-talks/111432/).
 
+![The GPU, CPU, and Neural Engine of an M5 chip share one unified memory. Each of the ten GPU cores has its own Neural Accelerator, and all cores share the GPU cache.](images/chip-overview.svg)
+
 Check the device limits first, then plan how data moves through your kernel. Some properties of the hardware aren't public, and this page lists them so that you don't rely on a guess.
 
 ## Check the device limits
@@ -42,7 +44,7 @@ M5's second-generation Dynamic Caching manages the on-chip storage that shaders 
 
 ## Follow the data through memory
 
-![Data flows from unified memory through the GPU caches to registers or threadgroup storage, then to arithmetic, and back to the caches.](images/memory-paths.svg)
+![Data flows from unified memory through the GPU caches to registers or threadgroup memory, then to the arithmetic and matrix units. Results return through the caches.](images/memory-paths.svg)
 
 The figure shows how data moves logically. It doesn't show physical cache banks, port counts, or placement.
 

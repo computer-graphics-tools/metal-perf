@@ -22,6 +22,10 @@ The mathematical shape doesn't depend on storage order. In a row-major view, you
 
 Strides count elements unless an interface says bytes. A transposed view changes how coordinates map to addresses. It doesn't necessarily move data.
 
+A kernel computes the product tile by tile. It walks along K and adds each partial product to the same output tile:
+
+![One tile of the output D is the product of a row of tiles of A and a column of tiles of B. The kernel walks along K, and adds each partial product to the same output tile.](images/matmul-tiles.svg)
+
 The following table defines the quantities to keep apart when you reason about cost:
 
 | Quantity | Definition |
@@ -36,7 +40,7 @@ Quantized operands can take fewer logical bytes, but they add unpacking, convers
 
 ## Choose an execution scope
 
-![The output matrix divides into threadgroup tiles and SIMD group tiles, which accumulate over K, run an epilogue, and store the output.](images/matmul-hierarchy.svg)
+![The output matrix divides into threadgroup tiles. Each threadgroup has 2 by 2 SIMD groups, and each SIMD group computes a 32 by 32 tile: it accumulates over K, applies the epilogue, and stores the result.](images/matmul-hierarchy.svg)
 
 The execution scope sets which threads work on one operation together. The following table compares the scopes:
 

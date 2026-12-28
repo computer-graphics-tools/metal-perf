@@ -36,6 +36,10 @@ The following table shows each stage. *Implementation* marks behavior defined by
 | Release | After 10 s without use, the pool releases all blocks and purges its backing | Implementation and observed |
 | Accounting | Pool memory appears in the process footprint while in use. Retained idle blocks are reported as reclaimable | Observed |
 
+The following figure shows the shrink rate for a pool that receives no new work:
+
+![Without new work, the private-memory pool shrinks by about 20 percent each second. After 10 seconds without use, the driver releases all of it.](images/pool-shrink.svg)
+
 ### Cost of an idle gap
 
 The following table shows the extra host time for the first command buffer after a gap, measured on M5 Max with build 26A434. The kernel uses a dynamically indexed 16 KiB thread-local array and runs 1,048,576 threads. The desired size was 2,110,619,648 bytes, and the pool grew to 2 GiB.
@@ -47,6 +51,8 @@ The following table shows the extra host time for the first command buffer after
 | 1.5–3 s | 26–34 ms |
 | 6 s | about 45 ms |
 | 12 s (pool released) | about 55 ms |
+
+![Extra host time before a command buffer runs, by idle gap: about 1 ms up to 1 second, 15 to 28 ms at 1.25 seconds, 26 to 34 ms from 1.5 to 3 seconds, about 45 ms at 6 seconds, and about 55 ms at 12 seconds.](images/idle-cost.svg)
 
 A second process kept the GPU busy throughout, so GPU power-state transitions don't contribute to the difference.
 

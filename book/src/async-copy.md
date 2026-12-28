@@ -8,7 +8,9 @@ Copy a tile of device data into threadgroup memory when reuse or a new layout sa
 
 Try direct device loads first. If you stage, make the layout known at compile time, initialize any values the copy may skip, and measure the complete operation.
 
-![A tile moves from device memory through two staging tiles to the accumulator.](images/async-copy.svg)
+The following figure shows the intended order with two staging buffers. Measure whether the load and the multiply really overlap.
+
+![With two staging buffers in threadgroup memory, one buffer can receive the next tile from device memory while the kernel multiplies the tile in the other buffer.](images/async-copy.svg)
 
 ## Compare staging costs
 

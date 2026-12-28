@@ -10,7 +10,7 @@ Get correctness first: dispatch geometry, participation, and synchronization are
 
 ## Understand the execution levels
 
-![A dispatch grid divides into threadgroups, SIMD groups, and threads. Threadgroups share threadgroup memory, and threads load from and store to device memory.](images/execution-levels.svg)
+![One thread at four levels: position (11, 5) in a grid of 16 by 16 threads, position (3, 5) in a threadgroup of 8 by 8 threads, and lane 11 of SIMD group 1.](images/execution-levels.svg)
 
 | Level | How it cooperates | What it means for your kernel |
 | --- | --- | --- |
@@ -40,6 +40,10 @@ The tested device allows 32,768 bytes of threadgroup memory and 1,024 threads al
 
 Choose the dispatch call that fits your grid. `dispatchThreadgroups` takes a grid of complete threadgroups. `dispatchThreads` takes a grid of threads and can produce smaller groups at the edges. If you handle the tail separately, cooperative loads, barriers, and matrix operations must still see all the threads they need.
 
+The following figure shows both calls for a grid of 14 × 10 threads:
+
+![A grid of 14 by 10 threads with threadgroups of 4 by 4. dispatchThreads makes smaller threadgroups at the edges. dispatchThreadgroups launches full threadgroups that extend past the grid.](images/edge-threadgroups.svg)
+
 You can guard a single-group matrix operation with a condition that's the same for the whole SIMD group. A condition that excludes only some lanes breaks the uniform-participation rule. Before you skip a group, account for any shared-memory writes that other groups need. Thread-private cooperative tensors don't need a threadgroup barrier by themselves. See [MSL 4.1, §7.2](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf).
 
 ## Count active lanes
@@ -54,6 +58,8 @@ The following table shows the difference for 16 valid lanes with the odd lanes a
 | Valid invocations from the launch | 16 |
 | Active-lane rank | 1 |
 | Active-lane count | 8 |
+
+![Thirty-two lanes. Lanes 0 to 15 are valid and the odd ones are active. Lane 3 has rank 1 because one active lane comes before it. The active count is 8.](images/active-lanes.svg)
 
 If no lanes are active, the collective doesn't run and no lane gets a result. An output slot that didn't change isn't a count of zero.
 
@@ -85,6 +91,8 @@ For the transformation itself, see [Compilation and specialization](compiler.md#
 ## Synchronize threads and memory
 
 A barrier makes participating threads wait for each other and orders the memory that its flags select. An atomic operation makes its own update indivisible. It doesn't automatically make other data visible. Visibility, execution order, and forward progress are separate requirements.
+
+![Four SIMD groups write parts of a shared tile and finish at different times. Each waits at the threadgroup barrier. After the last one arrives, all of them read the tile.](images/threadgroup-barrier.svg)
 
 | Dependency | What to use | What to watch for |
 | --- | --- | --- |

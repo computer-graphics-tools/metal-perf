@@ -24,6 +24,8 @@ Metal's public API gives you timestamps at stage boundaries. The hardware counte
 
 Your app can't open external method `261` directly. Xcode's debugger and replayer (`gpudebug` and `GTShaderProfiler`) have the entitlement, so they read the counters while they replay a trace.
 
+![Two ways to read an Apple GPU. Hardware counters pass through the driver and private frameworks to Xcode's tools, which have the entitlement. Clocks, power, temperature, and bandwidth reach metal-perf telemetry through IOReport and AppleSMC without root.](images/counter-path.svg)
+
 ## Understand counter names
 
 Release builds of macOS hide most hardware counter names behind SHA-256 identifiers. The names pass through these stages:
@@ -65,6 +67,10 @@ The following table shows how many SIMD groups were resident per core, measured 
 | 56 on M1, 57 elsewhere | 28 | 38 | 36 | 31 | 58 | 43 |
 | 64 on M1, 65 elsewhere | 26 | 32 | 32 | 28 | 48 | 45 |
 | 120, or 96 with spills | 12 | 26 | 26 | 26 | 16 | 26 |
+
+The following figure shows the middle row, for 64 or 65 registers:
+
+![SIMD groups resident in one core for a kernel with 64 or 65 registers: M1 26, A18 Pro 28, M3 Max 32, M4 32, M6 45, and M5 Pro 48.](images/resident-groups.svg)
 
 Read these numbers with the following in mind:
 

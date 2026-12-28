@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" role="img" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<title>Extra host time before a command buffer runs, by idle gap: about 1 ms up to 1 second, 15 to 28 ms at 1.25 seconds, 26 to 34 ms from 1.5 to 3 seconds, about 45 ms at 6 seconds, and about 55 ms at 12 seconds.</title>
+<style>.f-t{fill:#1d1d1f}.f-m{fill:#6e6e73}.f-k{fill:#2b2b2e}.f-w{fill:#fff}.f-l{stroke:#6e6e73;fill:none}.f-h{fill:none;stroke:#6e6e73}.f-d{fill:#6e6e73}.f-c{fill:#fff;stroke:#a5a5aa}.f-g{stroke:#58585c;fill:none}.f-i{stroke:#4a4a4e;fill:none}@media (prefers-color-scheme:dark){.f-t{fill:#f5f5f7}.f-m{fill:#a1a1a6}.f-l,.f-h{stroke:#b0b0b5}.f-d{fill:#b0b0b5}.f-c{fill:#1d1d1f;stroke:#6e6e73}.f-g{stroke:#8e8e93}}</style><defs><marker id="f-a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path class="f-h" d="M2 1l6.5 4L2 9" stroke-width="1.3"/></marker><marker id="f-b" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path class="f-i" d="M2 1l6.5 4L2 9" stroke-width="1.3"/></marker></defs>
+<text class="f-m" x="20" y="16.3" font-size="12" text-anchor="start">Extra host time, ms</text><path class="f-l" d="M60 246H740" stroke-width="1.3"/>
+<text class="f-m" x="50" y="250.3" font-size="12" text-anchor="end">0</text><path class="f-l" d="M60 176H740" stroke-width="1.3"/>
+<text class="f-m" x="50" y="180.3" font-size="12" text-anchor="end">20</text><path class="f-l" d="M60 106H740" stroke-width="1.3"/>
+<text class="f-m" x="50" y="110.3" font-size="12" text-anchor="end">40</text><rect x="86" y="242.5" width="92" height="3.5" rx="2" fill="#55b3e3" stroke="#2f8cbd"/>
+<text class="f-t" x="132" y="235.5" font-size="14" text-anchor="middle" font-weight="600">1</text>
+<text class="f-t" x="132" y="269.0" font-size="14" text-anchor="middle">1 s or less</text><rect x="218" y="148" width="92" height="98" rx="2" fill="#afe7ed" stroke="#6fb9c2"/>
+<rect x="218" y="193.5" width="92" height="52.5" rx="2" fill="#55b3e3" stroke="#2f8cbd"/>
+<text class="f-k" x="264" y="169.0" font-size="14" text-anchor="middle" font-weight="600">15–28</text>
+<text class="f-t" x="264" y="269.0" font-size="14" text-anchor="middle">1.25 s</text><rect x="350" y="127" width="92" height="119" rx="2" fill="#afe7ed" stroke="#6fb9c2"/>
+<rect x="350" y="155" width="92" height="91" rx="2" fill="#55b3e3" stroke="#2f8cbd"/>
+<text class="f-k" x="396" y="148.0" font-size="14" text-anchor="middle" font-weight="600">26–34</text>
+<text class="f-t" x="396" y="269.0" font-size="14" text-anchor="middle">1.5–3 s</text><rect x="482" y="88.5" width="92" height="157.5" rx="2" fill="#55b3e3" stroke="#2f8cbd"/>
+<text class="f-k" x="528" y="109.5" font-size="14" text-anchor="middle" font-weight="600">45</text>
+<text class="f-t" x="528" y="269.0" font-size="14" text-anchor="middle">6 s</text><rect x="614" y="53.5" width="92" height="192.5" rx="2" fill="#55b3e3" stroke="#2f8cbd"/>
+<text class="f-k" x="660" y="74.5" font-size="14" text-anchor="middle" font-weight="600">55</text>
+<text class="f-t" x="660" y="269.0" font-size="14" text-anchor="middle">12 s</text>
+<text class="f-m" x="400" y="292.3" font-size="12" text-anchor="middle">Idle time before the command buffer</text>
+<text class="f-m" x="660" y="44.3" font-size="12" text-anchor="middle">Pool released</text>
+</svg>

@@ -30,6 +30,8 @@ The selected G17X MMU fault decoder accepts index 0 and uses the fields in the f
 
 The driver can compare the reported level with its page tables. The driver-managed check selects one of two table sets with address bit 42, then indexes with bits 36–41, 25–35, and 14–24. Its selected single-stage implementation tests entry bit 0 for validity. The leaf indexing corresponds to a 16 KiB granule.
 
+![A GPU address splits into fields. Bit 42 selects a table set, bits 36 to 41 index the top table, bits 25 to 35 the middle table, and bits 14 to 24 the leaf table. The low 14 bits are the offset in a 16 KiB page.](images/address-translation.svg)
+
 | Reported level | Condition that matches the translation check |
 | --- | --- |
 | 2 | The top-level entry is invalid |

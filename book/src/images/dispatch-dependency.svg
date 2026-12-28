@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 286" role="img" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<title>Dispatch A stores to a region of a buffer that dispatch B loads. Without synchronization the accesses overlap in time. A barrier makes dispatch B start after dispatch A finishes.</title>
+<style>.f-t{fill:#1d1d1f}.f-m{fill:#6e6e73}.f-k{fill:#2b2b2e}.f-w{fill:#fff}.f-l{stroke:#6e6e73;fill:none}.f-h{fill:none;stroke:#6e6e73}.f-d{fill:#6e6e73}.f-c{fill:#fff;stroke:#a5a5aa}.f-g{stroke:#58585c;fill:none}.f-i{stroke:#4a4a4e;fill:none}@media (prefers-color-scheme:dark){.f-t{fill:#f5f5f7}.f-m{fill:#a1a1a6}.f-l,.f-h{stroke:#b0b0b5}.f-d{fill:#b0b0b5}.f-c{fill:#1d1d1f;stroke:#6e6e73}.f-g{stroke:#8e8e93}}</style><defs><marker id="f-a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path class="f-h" d="M2 1l6.5 4L2 9" stroke-width="1.3"/></marker><marker id="f-b" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path class="f-i" d="M2 1l6.5 4L2 9" stroke-width="1.3"/></marker></defs>
+<text class="f-t" x="150" y="83.0" font-size="14" text-anchor="end">MTLBuffer</text><rect x="166" y="52" width="560" height="52" rx="0" fill="#efe3f7" stroke="#cdb0e0"/>
+<rect x="290" y="52" width="200" height="52" fill="#fb8088" fill-opacity=".85" stroke="#d8323c"/>
+<rect x="410" y="52" width="190" height="52" fill="#6cbcf0" fill-opacity=".72" stroke="#2f8cbd"/><path class="f-l" d="M350 78V34M540 78V34" stroke-width="1.3"/>
+<text class="f-t" x="350" y="24.7" font-size="13" text-anchor="middle" font-weight="600">Dispatch A stores</text>
+<text class="f-t" x="540" y="24.7" font-size="13" text-anchor="middle" font-weight="600">Dispatch B loads</text><circle class="f-d" cx="350" cy="78" r="2.4"/><circle class="f-d" cx="540" cy="78" r="2.4"/>
+<text class="f-m" x="450" y="122.3" font-size="12" text-anchor="middle">Both use this region</text><path d="M166 150L721.0 150.0" stroke="#109be8" stroke-width="3.4"/><path d="M730 150L721.0 155.5L721.0 144.5Z" fill="#109be8"/>
+<text class="f-m" x="152" y="154.3" font-size="12" text-anchor="end">Time</text>
+<text class="f-t" x="150" y="183.3" font-size="14" text-anchor="end">Without</text>
+<text class="f-t" x="150" y="200.8" font-size="14" text-anchor="end">a barrier</text>
+<text class="f-t" x="150" y="243.3" font-size="14" text-anchor="end">With</text>
+<text class="f-t" x="150" y="260.8" font-size="14" text-anchor="end">a barrier</text><rect x="180" y="170" width="200" height="34" rx="4" fill="#fb9aa0" stroke="#d8323c"/>
+<text class="f-k" x="280" y="191.9" font-size="13.5" text-anchor="middle"></text>
+<text class="f-k" x="240" y="191.9" font-size="13.5" text-anchor="middle">Dispatch A</text><rect x="300" y="178" width="190" height="34" rx="4" fill="#86d8f7" stroke="#4aaedb"/>
+<text class="f-k" x="395" y="199.9" font-size="13.5" text-anchor="middle">Dispatch B</text>
+<text class="f-m" x="510" y="194.3" font-size="12" text-anchor="start">B can load old or partial data</text><rect x="180" y="232" width="200" height="34" rx="4" fill="#fb9aa0" stroke="#d8323c"/>
+<text class="f-k" x="280" y="253.9" font-size="13.5" text-anchor="middle">Dispatch A</text><path class="f-l" d="M392 222V276" stroke-width="1.5" stroke-dasharray="2 3"/>
+<rect x="404" y="232" width="190" height="34" rx="4" fill="#86d8f7" stroke="#4aaedb"/>
+<text class="f-k" x="499" y="253.9" font-size="13.5" text-anchor="middle">Dispatch B</text>
+<text class="f-m" x="612" y="253.3" font-size="12" text-anchor="start">B loads A’s result</text>
+</svg>

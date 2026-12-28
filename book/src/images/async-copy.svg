@@ -1,17 +1,157 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 140" role="img" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" text-anchor="middle">
-<title>A tile moves from device memory through two staging tiles to the accumulator.</title>
-<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M2 1l6 4-6 4" fill="none" stroke="#6e6e73" stroke-width="1.4"/></marker></defs>
-<rect width="760" height="140" rx="15" fill="#f5f5f7"/>
-<rect x="24" y="44" width="112" height="56" rx="6" fill="#6e6e70"/><text x="80" y="77" fill="#fff">Device tile</text>
-<rect x="226" y="44" width="112" height="56" rx="6" fill="#cf4637"/><text x="282" y="68" fill="#fff">Next</text><text x="282" y="86" fill="#fff">staging tile</text>
-<rect x="428" y="44" width="112" height="56" rx="6" fill="#cf4637"/><text x="484" y="68" fill="#fff">Current</text><text x="484" y="86" fill="#fff">staging tile</text>
-<rect x="624" y="44" width="112" height="56" rx="6" fill="#e5a93a"/><text x="680" y="77" fill="#fff">Accumulator</text>
-<path d="M140 72H222" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
-<path d="M342 72H424" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
-<path d="M544 72H620" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
-<text x="181" y="62" font-size="12" fill="#6e6e73">Issue copy</text>
-<text x="383" y="34" font-size="12" fill="#6e6e73">Complete the copy</text>
-<text x="383" y="62" font-size="12" fill="#6e6e73">before use</text>
-<text x="582" y="34" font-size="12" fill="#6e6e73">Matrix</text>
-<text x="582" y="62" font-size="12" fill="#6e6e73">operations</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" role="img" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<title>With two staging buffers in threadgroup memory, one buffer can receive the next tile from device memory while the kernel multiplies the tile in the other buffer.</title>
+<style>.f-t{fill:#1d1d1f}.f-m{fill:#6e6e73}.f-k{fill:#2b2b2e}.f-w{fill:#fff}.f-l{stroke:#6e6e73;fill:none}.f-h{fill:none;stroke:#6e6e73}.f-d{fill:#6e6e73}.f-c{fill:#fff;stroke:#a5a5aa}.f-g{stroke:#58585c;fill:none}.f-i{stroke:#4a4a4e;fill:none}@media (prefers-color-scheme:dark){.f-t{fill:#f5f5f7}.f-m{fill:#a1a1a6}.f-l,.f-h{stroke:#b0b0b5}.f-d{fill:#b0b0b5}.f-c{fill:#1d1d1f;stroke:#6e6e73}.f-g{stroke:#8e8e93}}</style><defs><marker id="f-a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path class="f-h" d="M2 1l6.5 4L2 9" stroke-width="1.3"/></marker><marker id="f-b" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path class="f-i" d="M2 1l6.5 4L2 9" stroke-width="1.3"/></marker></defs>
+<path d="M130 36L735.0 36.0" stroke="#109be8" stroke-width="3.4"/><path d="M744 36L735.0 41.5L735.0 30.5Z" fill="#109be8"/>
+<text class="f-m" x="116" y="40.3" font-size="12" text-anchor="end">Time</text><rect x="130" y="54" width="606" height="134" fill="#ecf0a0"/>
+<rect x="130" y="214" width="606" height="76" fill="#d2d2d6"/>
+<text class="f-t" x="116" y="95.0" font-size="14" text-anchor="end">Buffer 1</text>
+<text class="f-t" x="116" y="157.0" font-size="14" text-anchor="end">Buffer 2</text>
+<text class="f-t" x="116" y="248.3" font-size="14" text-anchor="end">Device</text>
+<text class="f-t" x="116" y="265.8" font-size="14" text-anchor="end">memory</text>
+<text class="f-m" x="205" y="18.3" font-size="12" text-anchor="middle" font-weight="600">Step 1</text><rect x="150" y="66" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="162" y="66" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="174" y="66" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="186" y="66" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="150" y="78" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="162" y="78" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="174" y="78" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="186" y="78" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="150" y="90" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="162" y="90" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="174" y="90" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="186" y="90" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="150" y="102" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="162" y="102" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="174" y="102" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="186" y="102" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<text class="f-k" x="208" y="86.7" font-size="12.5" text-anchor="start">Load</text>
+<text class="f-k" x="208" y="102.3" font-size="12.5" text-anchor="start">tile 1</text>
+<text class="f-k" x="205" y="156.5" font-size="12.5" text-anchor="middle">Empty</text><rect x="150" y="226" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="162" y="226" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="174" y="226" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="186" y="226" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="150" y="238" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="162" y="238" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="174" y="238" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="186" y="238" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="150" y="250" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="162" y="250" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="174" y="250" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="186" y="250" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="150" y="262" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="162" y="262" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="174" y="262" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="186" y="262" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<text class="f-k" x="208" y="254.5" font-size="12.5" text-anchor="start">Tile 1</text><path d="M140 236L140.0 113.0" stroke="#ff7a0f" stroke-width="3.4"/><path d="M140 104L145.5 113.0L134.5 113.0Z" fill="#ff7a0f"/>
+<text class="f-m" x="356.5" y="18.3" font-size="12" text-anchor="middle" font-weight="600">Step 2</text><path class="f-l" d="M281.5 24V290" stroke-width="1.5" stroke-dasharray="2 3"/>
+<rect x="301.5" y="128" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="313.5" y="128" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="325.5" y="128" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="337.5" y="128" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="301.5" y="140" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="313.5" y="140" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="325.5" y="140" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="337.5" y="140" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="301.5" y="152" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="313.5" y="152" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="325.5" y="152" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="337.5" y="152" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="301.5" y="164" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="313.5" y="164" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="325.5" y="164" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="337.5" y="164" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<text class="f-k" x="359.5" y="148.7" font-size="12.5" text-anchor="start">Load</text>
+<text class="f-k" x="359.5" y="164.3" font-size="12.5" text-anchor="start">tile 2</text><rect x="301.5" y="66" width="122" height="48" rx="4" fill="#86d8f7" stroke="#4aaedb"/>
+<text class="f-k" x="362.5" y="86.4" font-size="13.5" text-anchor="middle">Multiply</text>
+<text class="f-k" x="362.5" y="103.3" font-size="13.5" text-anchor="middle">tile 1</text><rect x="301.5" y="226" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="313.5" y="226" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="325.5" y="226" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="337.5" y="226" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="301.5" y="238" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="313.5" y="238" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="325.5" y="238" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="337.5" y="238" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="301.5" y="250" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="313.5" y="250" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="325.5" y="250" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="337.5" y="250" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="301.5" y="262" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="313.5" y="262" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="325.5" y="262" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="337.5" y="262" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<text class="f-k" x="359.5" y="254.5" font-size="12.5" text-anchor="start">Tile 2</text><path d="M325.5 222L325.5 189.0" stroke="#ff7a0f" stroke-width="3.4"/><path d="M325.5 180L331.0 189.0L320.0 189.0Z" fill="#ff7a0f"/>
+<text class="f-m" x="508" y="18.3" font-size="12" text-anchor="middle" font-weight="600">Step 3</text><path class="f-l" d="M433 24V290" stroke-width="1.5" stroke-dasharray="2 3"/>
+<rect x="453" y="66" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="465" y="66" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="477" y="66" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="489" y="66" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="453" y="78" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="465" y="78" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="477" y="78" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="489" y="78" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="453" y="90" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="465" y="90" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="477" y="90" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="489" y="90" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="453" y="102" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="465" y="102" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="477" y="102" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="489" y="102" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<text class="f-k" x="511" y="86.7" font-size="12.5" text-anchor="start">Load</text>
+<text class="f-k" x="511" y="102.3" font-size="12.5" text-anchor="start">tile 3</text><rect x="453" y="128" width="122" height="48" rx="4" fill="#86d8f7" stroke="#4aaedb"/>
+<text class="f-k" x="514" y="148.4" font-size="13.5" text-anchor="middle">Multiply</text>
+<text class="f-k" x="514" y="165.3" font-size="13.5" text-anchor="middle">tile 2</text><rect x="453" y="226" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="465" y="226" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="477" y="226" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="489" y="226" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="453" y="238" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="465" y="238" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="477" y="238" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="489" y="238" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="453" y="250" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="465" y="250" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="477" y="250" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="489" y="250" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="453" y="262" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="465" y="262" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="477" y="262" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="489" y="262" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<text class="f-k" x="511" y="254.5" font-size="12.5" text-anchor="start">Tile 3</text><path d="M443 236L443.0 113.0" stroke="#ff7a0f" stroke-width="3.4"/><path d="M443 104L448.5 113.0L437.5 113.0Z" fill="#ff7a0f"/>
+<text class="f-m" x="659.5" y="18.3" font-size="12" text-anchor="middle" font-weight="600">Step 4</text><path class="f-l" d="M584.5 24V290" stroke-width="1.5" stroke-dasharray="2 3"/>
+<rect x="604.5" y="128" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="616.5" y="128" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="628.5" y="128" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="640.5" y="128" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="604.5" y="140" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="616.5" y="140" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="628.5" y="140" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="640.5" y="140" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="604.5" y="152" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="616.5" y="152" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="628.5" y="152" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="640.5" y="152" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="604.5" y="164" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="616.5" y="164" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="628.5" y="164" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="640.5" y="164" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<text class="f-k" x="662.5" y="148.7" font-size="12.5" text-anchor="start">Load</text>
+<text class="f-k" x="662.5" y="164.3" font-size="12.5" text-anchor="start">tile 4</text><rect x="604.5" y="66" width="122" height="48" rx="4" fill="#86d8f7" stroke="#4aaedb"/>
+<text class="f-k" x="665.5" y="86.4" font-size="13.5" text-anchor="middle">Multiply</text>
+<text class="f-k" x="665.5" y="103.3" font-size="13.5" text-anchor="middle">tile 3</text><rect x="604.5" y="226" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="616.5" y="226" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="628.5" y="226" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="640.5" y="226" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="604.5" y="238" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="616.5" y="238" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="628.5" y="238" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="640.5" y="238" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="604.5" y="250" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="616.5" y="250" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="628.5" y="250" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="640.5" y="250" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="604.5" y="262" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="616.5" y="262" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="628.5" y="262" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<rect x="640.5" y="262" width="12" height="12" fill="#ffc3a5" stroke="#3f86c4" stroke-width=".8"/>
+<text class="f-k" x="662.5" y="254.5" font-size="12.5" text-anchor="start">Tile 4</text><path d="M628.5 222L628.5 189.0" stroke="#ff7a0f" stroke-width="3.4"/><path d="M628.5 180L634.0 189.0L623.0 189.0Z" fill="#ff7a0f"/>
 </svg>
