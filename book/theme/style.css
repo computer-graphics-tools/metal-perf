@@ -1,0 +1,185 @@
+:root {
+    --content-max-width: 760px;
+    --mono-font: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --code-font-size: 0.88em;
+    --panel: var(--quote-bg);
+    --secondary: var(--icons);
+    --separator: var(--table-border-color);
+}
+
+.light,
+html:not(.js) {
+    --fg: #1d1d1f;
+    --bg: #fff;
+    --panel: #f5f5f7;
+    --secondary: #6e6e73;
+    --separator: #d2d2d7;
+    --sidebar-bg: #fff;
+    --sidebar-fg: #1d1d1f;
+    --sidebar-active: #06c;
+    --sidebar-spacer: #d2d2d7;
+    --sidebar-header-border-color: #06c;
+    --links: #06c;
+    --inline-code-color: #1d1d1f;
+    --quote-bg: var(--panel);
+    --quote-border: #696969;
+    --table-border-color: var(--separator);
+    --searchbar-border-color: var(--separator);
+    --searchbar-bg: #fff;
+}
+
+.navy {
+    --fg: #f5f5f7;
+    --bg: #000;
+    --panel: #1d1d1f;
+    --secondary: #86868b;
+    --separator: #424245;
+    --sidebar-bg: #000;
+    --sidebar-fg: #f5f5f7;
+    --sidebar-active: #2997ff;
+    --sidebar-spacer: #424245;
+    --sidebar-header-border-color: #2997ff;
+    --links: #2997ff;
+    --inline-code-color: #f5f5f7;
+    --quote-bg: var(--panel);
+    --quote-border: #9a9a9e;
+    --table-border-color: var(--separator);
+    --searchbar-border-color: var(--separator);
+    --searchbar-bg: var(--panel);
+}
+
+html {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+}
+
+body {
+    font-size: 1.7rem;
+    letter-spacing: -0.022em;
+}
+
+.content main {
+    line-height: 1.47;
+}
+
+.content h1,
+.content h2,
+.content h3,
+.content h4 {
+    letter-spacing: -0.01em;
+    line-height: 1.12;
+}
+
+.content h1 {
+    font-size: 4rem;
+    font-weight: 700;
+    margin: 3.2rem 0 1.6rem;
+}
+
+.content h2 {
+    font-size: 3.2rem;
+    font-weight: 600;
+    margin-top: 5.6rem;
+}
+
+.content h3 {
+    font-size: 2.4rem;
+    font-weight: 600;
+    margin-top: 4rem;
+}
+
+.content h4 {
+    font-size: 1.9rem;
+    font-weight: 600;
+}
+
+.content h1 + p {
+    font-size: 2.1rem;
+    font-weight: 500;
+    letter-spacing: 0;
+    line-height: 1.38;
+}
+
+.content a:link {
+    text-decoration: none;
+}
+
+.content a:hover {
+    text-decoration: underline;
+}
+
+.content p > img:only-child {
+    display: block;
+    width: 100%;
+    margin: 2.8rem 0;
+}
+
+.content pre > code {
+    background: var(--panel);
+    border-radius: 15px;
+    padding: 1.6rem;
+}
+
+.content :not(pre) > code {
+    background: none;
+    padding: 0;
+}
+
+.content blockquote {
+    background: var(--quote-bg);
+    border: 1px solid var(--quote-border);
+    border-radius: 15px;
+    margin: 2.7rem 0;
+    padding: 0 1.6rem;
+}
+
+.table-wrapper {
+    overflow-x: auto;
+}
+
+.content table {
+    border-collapse: collapse;
+    font-size: 1.4rem;
+    letter-spacing: -0.016em;
+    line-height: 1.43;
+    margin: 2.4rem 0;
+    width: 100%;
+}
+
+.content table thead,
+.content table tbody tr:nth-child(2n) {
+    background: none;
+}
+
+.content table thead tr {
+    border: 0;
+}
+
+.content table th,
+.content table td {
+    border: 0;
+    border-bottom: 1px solid var(--table-border-color);
+    padding: 1rem 1.6rem 1rem 0;
+    text-align: left;
+    vertical-align: top;
+}
+
+.content table th {
+    font-weight: 600;
+}
+
+.sidebar {
+    border-inline-end: 1px solid var(--separator);
+    font-size: 1.4rem;
+    letter-spacing: -0.016em;
+}
+
+.sidebar .part-title {
+    color: var(--secondary);
+    font-weight: 600;
+}
+
+.menu-title {
+    font-size: 1.9rem;
+    font-weight: 600;
+}

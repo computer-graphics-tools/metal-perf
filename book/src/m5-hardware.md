@@ -32,19 +32,11 @@ The device exposes a maximum; the compiled pipeline can impose a lower one. Read
 | Caches and unified memory | Serve resource accesses at different levels | Logical tensor bytes differ from measured traffic at each interface |
 | Occupancy management | Adjusts resident work in response to resource pressure | More resident SIMD groups do not guarantee more progress |
 
-M5's second-generation Dynamic Caching manages on-chip storage used by shader data. Register pressure, L1 pressure and stalled memory requests can influence its occupancy target. Absolute cache sizes, register-file capacity and a universal resident-SIMD-group limit are not established here. [Apple's architecture and profiling overview](https://developer.apple.com/videos/play/tech-talks/111431/)
+M5's second-generation Dynamic Caching manages on-chip storage used by shader data. Register pressure, L1 pressure and stalled memory requests can influence its occupancy target. Absolute cache sizes and register-file capacity are not established here. [Measured residency](counter-architecture.md#occupancy-limits-and-static-compiler-reflection) shows that M5 does not follow the fixed register tiers of M1. [Apple's architecture and profiling overview](https://developer.apple.com/videos/play/tech-talks/111431/)
 
 ## Memory model for kernel design
 
-```mermaid
-flowchart LR
-    U["Unified memory resources"] --> C["GPU cache hierarchy"]
-    C --> R["Registers / private working values"]
-    C --> T["Threadgroup working storage"]
-    R --> A["Arithmetic and matrix operations"]
-    T --> A
-    A --> C
-```
+![Data flows from unified memory through the GPU caches to registers or threadgroup storage, then to arithmetic, and back to the caches.](images/memory-paths.svg)
 
 This diagram shows logical data movement. It does not specify physical cache banks, port counts or placement.
 

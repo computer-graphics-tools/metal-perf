@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 210" role="img" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" text-anchor="middle">
+<title>Data flows from unified memory through the GPU caches to registers or threadgroup storage, then to arithmetic, and back to the caches.</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M2 1l6 4-6 4" fill="none" stroke="#6e6e73" stroke-width="1.4"/></marker></defs>
+<rect width="760" height="210" rx="15" fill="#f5f5f7"/>
+<rect x="24" y="62" width="130" height="60" rx="6" fill="#6e6e70"/><text x="89" y="88" fill="#fff">Unified memory</text><text x="89" y="106" fill="#fff">resources</text>
+<rect x="204" y="62" width="130" height="60" rx="6" fill="#cf4637"/><text x="269" y="88" fill="#fff">GPU cache</text><text x="269" y="106" fill="#fff">hierarchy</text>
+<rect x="384" y="24" width="156" height="60" rx="6" fill="#e5a93a"/><text x="462" y="50" fill="#fff">Registers and</text><text x="462" y="68" fill="#fff">private values</text>
+<rect x="384" y="100" width="156" height="60" rx="6" fill="#cf4637"/><text x="462" y="126" fill="#fff">Threadgroup</text><text x="462" y="144" fill="#fff">working storage</text>
+<rect x="600" y="62" width="136" height="60" rx="6" fill="#4fa450"/><text x="668" y="88" fill="#fff">Arithmetic and</text><text x="668" y="106" fill="#fff">matrix operations</text>
+<path d="M158 92H200" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M338 82H360V54H380" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M338 102H360V130H380" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M544 54H570V82H596" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M544 130H570V102H596" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M668 126V188H269V126" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="468" y="180" font-size="12" fill="#6e6e73">Results</text>
+</svg>

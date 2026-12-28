@@ -4,14 +4,7 @@ A compute dispatch divides its grid into threadgroups. Threads within a group co
 
 ## Execution scopes
 
-```mermaid
-flowchart LR
-    G[Dispatch grid] -->|work tiles| T[Threadgroups]
-    T -->|thread allocation| S[SIMD groups]
-    S -->|active lanes| L[Threads]
-    T <-->|shared values and barriers| M[Threadgroup memory]
-    L <-->|loads and stores| D[Device memory]
-```
+![A dispatch grid divides into threadgroups, SIMD groups, and threads. Threadgroups share threadgroup memory, and threads load from and store to device memory.](images/execution-levels.svg)
 
 | Scope | Available cooperation | Kernel consequence |
 | --- | --- | --- |

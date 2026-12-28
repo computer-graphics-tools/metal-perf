@@ -15,13 +15,7 @@ The encodings and numerical forms in this chapter apply to the [reference config
 | Register name | A view in the compiler's register model | Available physical capacity or shader residency |
 | Exact byte round trip | Decoding and encoding reproduce the original bytes | Execution correctness or unique source operands |
 
-```mermaid
-flowchart LR
-    S[Metal source] --> A[Typed AIR]
-    A --> M[Machine instructions]
-    M --> B[Native shader bytes]
-    B --> D[Decoded families and operands]
-```
+![Metal source becomes typed AIR, machine instructions, native shader bytes, and decoded instructions.](images/shader-translation.svg)
 
 The decoded opcode can be a canonical alternative to the compiler's earlier machine opcode. A tested special-register read remains machine opcode 14977 through the machine passes, while its final bytes decode as 14981. Their scope-predication metadata differs. Properties of 14981 therefore cannot explain which properties an earlier pass saw.
 
@@ -287,7 +281,7 @@ The [copy reference](async-copy.md) defines the typed interface, layout selectio
 | Unknown | Evidence needed for a usable performance model |
 | --- | --- |
 | Instruction latency and issue rate | Dependency-chain and independent-chain timings with matching native forms |
-| Physical register capacity and residency | Resource sweeps with supported occupancy data |
+| Physical register capacity and residency | Resource sweeps with supported occupancy data; so far [residency at a few register counts](counter-architecture.md#occupancy-limits-and-static-compiler-reflection) |
 | Cache/bank mapping and transaction granularity | Controlled address/layout experiments with attributed traffic counters |
 | Matrix execution scheduling and peak useful throughput | Route-specific positive controls and operation accounting |
 | Copy overlap | Same numerical work with explicit synchronization and uninstrumented comparisons |

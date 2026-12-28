@@ -28,14 +28,7 @@ A quantized representation can reduce logical bytes while adding unpacking, conv
 
 ## Execution hierarchy
 
-```mermaid
-flowchart LR
-    G[Output matrix] --> T[Threadgroup tiles]
-    T --> S[SIMD-group tiles]
-    S --> K[Product and accumulation over K]
-    K --> E[Elementwise epilogue]
-    E --> D[Output store]
-```
+![The output matrix divides into threadgroup tiles and SIMD group tiles, which accumulate over K, run an epilogue, and store the output.](images/matmul-hierarchy.svg)
 
 | Scope | Distribution | Participation |
 | --- | --- | --- |

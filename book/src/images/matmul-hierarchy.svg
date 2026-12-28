@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 116" role="img" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" text-anchor="middle">
+<title>The output matrix divides into threadgroup tiles and SIMD group tiles, which accumulate over K, run an epilogue, and store the output.</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M2 1l6 4-6 4" fill="none" stroke="#6e6e73" stroke-width="1.4"/></marker></defs>
+<rect width="760" height="116" rx="15" fill="#f5f5f7"/>
+<rect x="16" y="30" width="98" height="56" rx="6" fill="#6e6e70"/><text x="65" y="54" fill="#fff">Output</text><text x="65" y="72" fill="#fff">matrix</text>
+<rect x="142" y="30" width="98" height="56" rx="6" fill="#4543ab"/><text x="191" y="54" fill="#fff">Threadgroup</text><text x="191" y="72" fill="#fff">tiles</text>
+<rect x="268" y="30" width="98" height="56" rx="6" fill="#4543ab"/><text x="317" y="54" fill="#fff">SIMD group</text><text x="317" y="72" fill="#fff">tiles</text>
+<rect x="394" y="30" width="98" height="56" rx="6" fill="#4fa450"/><text x="443" y="54" fill="#fff">Accumulate</text><text x="443" y="72" fill="#fff">over K</text>
+<rect x="520" y="30" width="98" height="56" rx="6" fill="#4fa450"/><text x="569" y="54" fill="#fff">Elementwise</text><text x="569" y="72" fill="#fff">epilogue</text>
+<rect x="646" y="30" width="98" height="56" rx="6" fill="#cf4637"/><text x="695" y="54" fill="#fff">Output</text><text x="695" y="72" fill="#fff">store</text>
+<path d="M118 58H138" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M244 58H264" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M370 58H390" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M496 58H516" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M622 58H642" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+</svg>

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 116" role="img" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" text-anchor="middle">
+<title>Metal source becomes typed AIR, machine instructions, native shader bytes, and decoded instructions.</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M2 1l6 4-6 4" fill="none" stroke="#6e6e73" stroke-width="1.4"/></marker></defs>
+<rect width="760" height="116" rx="15" fill="#f5f5f7"/>
+<rect x="20" y="30" width="116" height="56" rx="6" fill="#2f6bdb"/><text x="78" y="63" fill="#fff">Metal source</text>
+<rect x="171" y="30" width="116" height="56" rx="6" fill="#4543ab"/><text x="229" y="63" fill="#fff">Typed AIR</text>
+<rect x="322" y="30" width="116" height="56" rx="6" fill="#4543ab"/><text x="380" y="54" fill="#fff">Machine</text><text x="380" y="72" fill="#fff">instructions</text>
+<rect x="473" y="30" width="116" height="56" rx="6" fill="#4fa450"/><text x="531" y="54" fill="#fff">Native</text><text x="531" y="72" fill="#fff">shader bytes</text>
+<rect x="624" y="30" width="116" height="56" rx="6" fill="#e5a93a"/><text x="682" y="54" fill="#fff">Decoded</text><text x="682" y="72" fill="#fff">instructions</text>
+<path d="M140 58H167" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M291 58H318" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M442 58H469" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M593 58H620" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+</svg>

@@ -2,12 +2,7 @@
 
 Staging copies device data into threadgroup memory for reuse or rearrangement. An asynchronous interface separates copy issue from completion. The interface does not, by itself, specify a separate copy engine or overlap with arithmetic.
 
-```mermaid
-flowchart LR
-    D[Device tile] -->|issue copy| N[Next staging tile]
-    C[Current staging tile] -->|matrix operations| A[Accumulator]
-    N -->|completion before consumption| C
-```
+![A tile moves from device memory through two staging tiles to the accumulator.](images/async-copy.svg)
 
 ## Typed copy interface
 

@@ -2,14 +2,7 @@
 
 Metal source describes operations and memory contracts. The compiler specializes those operations for a device and chooses instructions, schedules and registers. Optimize the compiled pipeline used by the workload: an AIR call, a source-level vector or an offline binary alone does not establish execution cost.
 
-```mermaid
-flowchart LR
-    S[MSL source] -->|frontend| A[AIR module]
-    A -->|packaging| L[Metal library]
-    L -->|constants and pipeline options| P[Specialized pipeline]
-    R[Runtime implementations] -->|linking and lowering| P
-    P -->|device code| E[GPU execution]
-```
+![MSL source compiles to an AIR module, is packaged in a Metal library, and becomes a specialized pipeline together with runtime implementations.](images/compilation.svg)
 
 ## Representations
 

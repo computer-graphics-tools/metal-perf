@@ -2,17 +2,7 @@
 
 Metal submission and GPU instruction scheduling are separate layers. The host makes work and resources available, dependencies determine when it may run, and the GPU schedules threadgroups and SIMD groups. Reducing host overhead does not establish better shader occupancy.
 
-```mermaid
-flowchart LR
-    H["Host encoding"] --> B["Command buffer"]
-    A["Command allocator"] --> B
-    R["Residency set"] --> Q["Command queue"]
-    B --> Q
-    Q --> D["Dispatch dependencies"]
-    D --> T["Threadgroups"]
-    T --> S["Resident SIMD groups"]
-    S --> O["Completed results"]
-```
+![Host encoding and a command allocator fill a command buffer. The queue combines it with a residency set, then dispatches run as threadgroups and SIMD groups.](images/submission.svg)
 
 ## Resource and command lifecycle
 

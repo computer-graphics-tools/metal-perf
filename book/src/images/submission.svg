@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 250" role="img" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" text-anchor="middle">
+<title>Host encoding and a command allocator fill a command buffer. The queue combines it with a residency set, then dispatches run as threadgroups and SIMD groups.</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M2 1l6 4-6 4" fill="none" stroke="#6e6e73" stroke-width="1.4"/></marker></defs>
+<rect width="760" height="250" rx="15" fill="#f5f5f7"/>
+<rect x="24" y="24" width="140" height="48" rx="6" fill="#6e6e70"/><text x="94" y="53" fill="#fff">Host encoding</text>
+<rect x="24" y="88" width="140" height="48" rx="6" fill="#6e6e70"/><text x="94" y="117" fill="#fff">Command allocator</text>
+<rect x="236" y="56" width="140" height="48" rx="6" fill="#4543ab"/><text x="306" y="85" fill="#fff">Command buffer</text>
+<rect x="448" y="56" width="140" height="48" rx="6" fill="#4543ab"/><text x="518" y="85" fill="#fff">Command queue</text>
+<rect x="634" y="56" width="106" height="48" rx="6" fill="#cf4637"/><text x="687" y="85" fill="#fff">Residency set</text>
+<rect x="24" y="178" width="150" height="48" rx="6" fill="#4543ab"/><text x="99" y="198" fill="#fff">Dispatch</text><text x="99" y="216" fill="#fff">dependencies</text>
+<rect x="214" y="178" width="150" height="48" rx="6" fill="#4543ab"/><text x="289" y="207" fill="#fff">Threadgroups</text>
+<rect x="404" y="178" width="150" height="48" rx="6" fill="#4fa450"/><text x="479" y="198" fill="#fff">Resident</text><text x="479" y="216" fill="#fff">SIMD groups</text>
+<rect x="594" y="178" width="146" height="48" rx="6" fill="#4fa450"/><text x="667" y="207" fill="#fff">Completed results</text>
+<path d="M168 48H200V72H232" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M168 112H200V88H232" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M380 80H444" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M630 80H592" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M518 108V146H99V174" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M178 202H210" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M368 202H400" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M558 202H590" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+</svg>

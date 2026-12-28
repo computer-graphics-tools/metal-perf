@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 140" role="img" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" text-anchor="middle">
+<title>A tile moves from device memory through two staging tiles to the accumulator.</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M2 1l6 4-6 4" fill="none" stroke="#6e6e73" stroke-width="1.4"/></marker></defs>
+<rect width="760" height="140" rx="15" fill="#f5f5f7"/>
+<rect x="24" y="44" width="112" height="56" rx="6" fill="#6e6e70"/><text x="80" y="77" fill="#fff">Device tile</text>
+<rect x="226" y="44" width="112" height="56" rx="6" fill="#cf4637"/><text x="282" y="68" fill="#fff">Next</text><text x="282" y="86" fill="#fff">staging tile</text>
+<rect x="428" y="44" width="112" height="56" rx="6" fill="#cf4637"/><text x="484" y="68" fill="#fff">Current</text><text x="484" y="86" fill="#fff">staging tile</text>
+<rect x="624" y="44" width="112" height="56" rx="6" fill="#e5a93a"/><text x="680" y="77" fill="#fff">Accumulator</text>
+<path d="M140 72H222" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M342 72H424" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M544 72H620" fill="none" stroke="#6e6e73" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="181" y="62" font-size="12" fill="#6e6e73">Issue copy</text>
+<text x="383" y="34" font-size="12" fill="#6e6e73">Complete the copy</text>
+<text x="383" y="62" font-size="12" fill="#6e6e73">before use</text>
+<text x="582" y="34" font-size="12" fill="#6e6e73">Matrix</text>
+<text x="582" y="62" font-size="12" fill="#6e6e73">operations</text>
+</svg>
