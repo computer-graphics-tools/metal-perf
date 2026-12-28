@@ -147,7 +147,7 @@ pub fn gpu_ms(pid: u32) -> Option<f64> {
 mod tests {
     use std::hint::black_box;
 
-    use crate::apple::telemetry::ProcessUsage;
+    use crate::apple::{sysctl, telemetry::ProcessUsage};
 
     #[test]
     fn measures_this_process() {
@@ -157,7 +157,9 @@ mod tests {
         }
         let used = ProcessUsage::read(std::process::id()).unwrap().since(&before);
         assert!(used.cpu_ms > 1.0 && used.cpu_ms < 60_000.0, "{used:?}");
-        assert!(used.instructions > 20_000_000, "{used:?}");
+        // Virtual Macs, such as GitHub runners, have no CPU counters.
+        let is_virtual = sysctl::integer(c"kern.hv_vmm_present") == Some(1);
+        assert_eq!(used.instructions > 20_000_000, !is_virtual, "{used:?}");
         assert!(used.peak_footprint_bytes >= 1 << 20, "{used:?}");
         assert!(ProcessUsage::read(u32::MAX >> 1).is_err());
     }
