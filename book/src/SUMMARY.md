@@ -5,31 +5,31 @@
 # Execution
 
 - [M5 hardware](m5-hardware.md)
-- [Threads, SIMD groups and memory](gpu-execution.md)
+- [Threads, SIMD groups, and memory](gpu-execution.md)
 - [Submission and scheduling](scheduler.md)
 
 # Kernel design
 
-- [Matrix operations](matmul.md)
-- [Compilation and specialization](compiler.md)
-- [Native instruction reference](instruction-set.md)
-- [Private AGX intrinsics](private-intrinsics.md)
-- [Async copy and staging](async-copy.md)
+- [Multiplying matrices efficiently](matmul.md)
+- [Compiling and specializing kernels](compiler.md)
+- [G17 instruction reference](instruction-set.md)
+- [Calling private AGX intrinsics](private-intrinsics.md)
+- [Staging tiles in threadgroup memory](async-copy.md)
 
 # Driver and firmware
 
-- [Command and private memory](command-memory.md)
-- [Firmware interface](firmware-interface.md)
-- [Faults and recovery](faults-recovery.md)
-- [Memory translation](memory-translation.md)
+- [Understanding command and private memory](command-memory.md)
+- [Understanding the firmware interface](firmware-interface.md)
+- [Understanding faults and recovery](faults-recovery.md)
+- [Understanding memory translation](memory-translation.md)
 
 # Measurement
 
 - [Profiling compute kernels](profiling.md)
 - [GPU metric reference](gpu-metrics.md)
-- [Counter architecture internals](counter-architecture.md)
-- [Run conditions](telemetry.md)
-- [Performance comparison](autotuning.md)
+- [GPU counter architecture](counter-architecture.md)
+- [Controlling run conditions](telemetry.md)
+- [Comparing kernel performance](autotuning.md)
 
 # Reference
 

@@ -16,20 +16,6 @@ re-run the steps below after every toolchain update.
    `--function <regex> --dump ir.ll` shows the constants and operand preparation around a call,
    which is the fastest way to learn flag meanings.
 
-## Learn what the backend does with them
-
-The AGX lowering is in `usr/metal/<version>/lib/libapplegpu-nt.dylib`; its LLVM is not reachable
-with `-mllvm` or `-mtranslator`. Analyze it statically:
-
-1. `lipo -thin arm64 libapplegpu-nt.dylib -o lib.arm64.dylib`, then open it in IDA through REA
-   (`open_binary` with `provider_id: "ida"`; first analysis takes a few minutes).
-2. Find string offsets with `grep -aboF '<text>' lib.arm64.dylib` (the image base is 0, so file
-   offsets in `__cstring` equal addresses) and pass them to `xrefs`. REA `search_strings` over this
-   library exceeds the response budget; prefer exact addresses.
-3. Decompile the referencing functions with `procedure_pseudo_code`. Good starting strings: the
-   intrinsic name, `gemm_cop`, `MXU`, `CacheCtl`, and the `AGC_*` environment switch names.
-4. If the IDA worker stops responding, `open_binary` again; the database is cached.
-
 ## Before relying on one
 
 - Compare a kernel that uses it with a CPU reference whose outputs are large enough that a wrong

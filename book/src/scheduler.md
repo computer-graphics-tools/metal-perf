@@ -1,60 +1,74 @@
 # Submission and scheduling
 
-Metal submission and GPU instruction scheduling are separate layers. The host makes work and resources available, dependencies determine when it may run, and the GPU schedules threadgroups and SIMD groups. Reducing host overhead does not establish better shader occupancy.
+Learn how work travels from your app to the GPU cores, and how to find out what slows it down.
+
+## Overview
+
+Submitting work and scheduling instructions are two separate layers. Your app makes work and resources available. Dependencies decide when that work may run. The GPU then schedules threadgroups and SIMD groups.
+
+Because the layers are separate, reducing work on the CPU doesn't by itself improve how well shaders fill the GPU.
 
 ![Host encoding and a command allocator fill a command buffer. The queue combines it with a residency set, then dispatches run as threadgroups and SIMD groups.](images/submission.svg)
 
-## Resource and command lifecycle
+## Manage commands and resources
 
-| Object / boundary | Required behavior | Performance consequence |
+Metal 4 gives you explicit control over command memory and resource residency. The following table shows what each object requires.
+
+| Object or step | What you must do | Effect on performance |
 | --- | --- | --- |
-| Command allocator | Preserve its command memory until submitted work finishes; reset only when safe | Reuse avoids allocation, but premature reuse corrupts in-flight work |
-| Command buffer | Encode the intended operations and finish encoding before submission | Grouping work amortizes host overhead |
-| Residency set | Make every referenced resource available for execution | Resource accessibility is separate from shader occupancy |
-| Buffer lifetime | Keep resources alive until their consumers complete | Reusing storage early is a correctness failure |
-| Queue completion / commit feedback | Establish completion before CPU consumption or reuse | CPU waiting can serialize an otherwise asynchronous pipeline |
-| Pipeline creation / archive lookup | Finish required compilation before steady-state timing | Startup cost and dispatch cost are separate quantities |
+| Command allocator | Keep its command memory until submitted work finishes; reset it only when that's safe | Reuse avoids allocation, but reusing it too early corrupts work in flight |
+| Command buffer | Encode the operations and finish encoding before you submit | Grouping work spreads the CPU cost |
+| Residency set | Make every referenced resource available for execution | Access to resources is separate from shader occupancy |
+| Buffer lifetime | Keep resources alive until their consumers finish | Reusing storage early is a correctness failure |
+| Queue completion or commit feedback | Confirm completion before the CPU reads or reuses a resource | Waiting on the CPU can serialize an otherwise asynchronous pipeline |
+| Pipeline creation or archive lookup | Finish compiling before you time steady-state work | Startup cost and dispatch cost are separate quantities |
 
-Metal 4 gives the application explicit control over command memory and resource residency. Consult the [Metal 4 core API](https://developer.apple.com/documentation/metal/understanding-the-metal-4-core-api) for the lifecycle contract.
+For the full lifecycle, see [Understanding the Metal 4 core API](https://developer.apple.com/documentation/metal/understanding-the-metal-4-core-api).
 
-## Dependency scopes
+## Encode every dependency
 
-Encoding two dispatches in source order is not sufficient to describe every resource dependency in Metal 4. Use the synchronization primitive whose scope covers the producer and consumer. [Resource synchronization](https://developer.apple.com/documentation/metal/resource-synchronization)
+In Metal 4, encoding two dispatches in order doesn't express every resource dependency between them. Use the synchronization primitive whose scope covers both the producer and the consumer. See [Resource synchronization](https://developer.apple.com/documentation/metal/resource-synchronization).
 
-| Dependency | Appropriate boundary | Common error |
+| Dependency | What to use | Common mistake |
 | --- | --- | --- |
-| Lanes in one SIMD group | Matching SIMD operation or SIMD-group synchronization contract | Assuming inactive lanes participate |
-| Threads sharing threadgroup storage | Threadgroup barrier with the required memory flags | Only some threads reach the barrier |
-| Dependent dispatches within a pass | Dispatch/encoder-stage barrier covering the resource access | Treating encode order as a complete hazard dependency |
-| Dependent passes | Supported fence/barrier contract | Using a narrower shader-local barrier |
-| Work on separate queues | Event/shared-event ordering as required | Assuming a queue-local dependency covers another queue |
-| GPU output consumed by CPU | Completion plus the storage-mode visibility contract | Reading after encoding but before completion |
+| Lanes in one SIMD group | The matching SIMD operation or SIMD-group synchronization | Assuming that inactive lanes participate |
+| Threads that share threadgroup storage | A threadgroup barrier with the required memory flags | Letting only some threads reach the barrier |
+| Dependent dispatches within a pass | A dispatch or encoder-stage barrier that covers the resource access | Treating encoding order as a complete dependency |
+| Dependent passes | A supported fence or barrier | Using a narrower barrier inside the shader |
+| Work on separate queues | An event or shared event, as required | Assuming that a dependency on one queue covers another |
+| GPU output that the CPU reads | Completion, plus the visibility rules of the storage mode | Reading after encoding but before completion |
 
-An execution barrier and a memory-visibility operation answer different questions. A `mem_none` barrier can coordinate execution without requesting a memory fence; it cannot replace the visibility required by a shared-memory producer/consumer.
+An execution barrier and memory visibility answer different questions. A `mem_none` barrier can coordinate execution without a memory fence. It can't replace the visibility that a producer and consumer of shared memory need.
 
-## Implementation structure
+## Look below the public API
 
-The build 26A434 driver below these public boundaries is described in [command and private memory](command-memory.md), [firmware interface](firmware-interface.md), [faults and recovery](faults-recovery.md) and [memory translation](memory-translation.md). These layers do not establish the number of resident SIMD groups or a hardware scheduling policy.
+For build 26A434, four pages describe the driver below these interfaces: [Command and private memory](command-memory.md), [Firmware interface](firmware-interface.md), [Faults and recovery](faults-recovery.md), and [Memory translation](memory-translation.md). They don't tell you how many SIMD groups are resident or how the hardware schedules them.
 
-## Pipeline scheduling controls
+## Use pipeline scheduling controls carefully
 
-The macOS 27 SDK exposes the following controls. Their names do not establish a hardware guarantee.
+The macOS 27 SDK exposes the following controls. A control's name isn't a hardware guarantee.
 
-| Control | Interface behavior | Constraint |
+| Control | Behavior | What it doesn't promise |
 | --- | --- | --- |
-| `forwardProgressUsage` | Automatic=0, Weak=1, SIMDGroupParallel=2 | The requested policy does not establish achieved concurrency |
-| `contentionRelief` | Automatic=0 or None=1; descriptor defaults to Automatic | The name alone does not specify a performance effect |
-| `optimizeForPersistentKernel` | Descriptor defaults off | Does not define a resident-grid density |
-| Persistent-grid recommendation | A pipeline can return zero | Zero supplies no usable dispatch-size recommendation |
+| `forwardProgressUsage` | Automatic=0, Weak=1, SIMDGroupParallel=2 | The concurrency you actually get |
+| `contentionRelief` | Automatic=0 or None=1; the descriptor defaults to Automatic | Any specific effect on performance |
+| `optimizeForPersistentKernel` | Off by default in the descriptor | A density for the resident grid |
+| Persistent-grid recommendation | A pipeline can return zero | A usable dispatch size, when the value is zero |
 
-## Diagnosing scheduling cost
+The compiled maximum workgroup bound and the actual dispatch size are independent, so test them separately. Both must respect the limits of the pipeline and the execution scope. These controls don't promise concurrency, and they don't guarantee forward progress for an algorithm that polls across groups.
 
-| Symptom | Controlled measurement | Interpretation limit |
+## Diagnose scheduling cost
+
+| What you see | What to measure | What to keep in mind |
 | --- | --- | --- |
-| Small kernel has high wall time | Separate host encode, submission, GPU span and completion wait | Wall time alone cannot locate the cost |
-| Gaps between commits | Compare consecutive GPU start/end times; inspect system trace if needed | Instrumented trace gaps can include tracing overhead |
-| Larger threadgroup is slower | Hold useful work constant; profile occupancy influences, registers and memory traffic | Pipeline limits are not residency measurements |
-| Many small dependent dispatches | Compare the complete operator with a lawful fused/batched version | Include added synchronization and temporary traffic |
-| Low matrix utilization | Inspect operand preparation, dependencies and enough parallel tiles | A matrix counter alone cannot identify the cause |
+| A small kernel has high wall time | Host encoding, submission, GPU span, and completion wait, each on its own | Wall time alone can't locate the cost |
+| Gaps between commits | GPU start and end times of consecutive commits, and a system trace if you need one | Gaps in an instrumented trace can include tracing overhead |
+| A larger threadgroup is slower | Occupancy influences, registers, and memory traffic, for the same useful work | Pipeline limits don't measure residency |
+| Many small dependent dispatches | The complete operator against a correct fused or batched version | Include added synchronization and temporary traffic |
+| Low matrix utilization | Operand preparation, dependencies, and whether there are enough parallel tiles | A matrix counter alone can't identify the cause |
 
-Changing the compiled maximum workgroup bound and changing the actual dispatch size are independent experiments. Both must preserve the pipeline and execution-scope contracts. The controls above do not promise concurrency or establish forward progress for an arbitrary cross-group polling algorithm.
+## See also
+
+- [Threads, SIMD groups, and memory](gpu-execution.md): barriers and participation inside a kernel.
+- [Profiling compute kernels](profiling.md): how to record and read a trace.
+- [Controlling run conditions](telemetry.md): what else changes timing.

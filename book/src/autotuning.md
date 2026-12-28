@@ -1,56 +1,73 @@
-# Performance comparison
+# Comparing kernel performance
 
-A kernel optimization changes one stated mechanism while preserving the workload contract. The experiment must establish correctness and a repeatable improvement on the route the application uses.
+Prove that a change keeps the results correct and makes the kernel faster in the way your app uses it.
 
-## Workload contract
+## Overview
 
-| Field | Required contents |
+Change one thing at a time, and keep the work the same. A comparison has to show two things: the output is still correct, and the improvement repeats on the route your app takes.
+
+Use `metal-perf ab run` for the timing. It interleaves the variants, waits for a quiet GPU, and gives a verdict that is `inconclusive` when the evidence is too weak.
+
+## Describe the workload
+
+Write down the work before you compare anything, so that both versions do the same job. The following table shows what to include.
+
+| Field | What to write down |
 | --- | --- |
-| Operation | Mathematical result, state updates and fused transforms |
-| Shape | Batch/head dimensions, M/N/K, strides, alignment and tails |
-| Representation | Input/output/accumulator dtypes, packing, scales and zero points |
-| Numerical behavior | Tolerance, reduction order, relaxed precision and exceptional-value policy |
-| Route | Pipeline/function constants, execution scope, threadgroup size and route selector |
-| Timing unit | GPU commit span, dispatch normalization and dependency pattern |
-| Reuse | Buffer lifetime, cache-conditioning and repeated-input policy |
-| Scope | Primary shapes, holdouts and production operator boundary |
+| Operation | Mathematical result, state updates, and fused transforms |
+| Shape | Batch and head dimensions, M/N/K, strides, alignment, and tails |
+| Representation | Input, output, and accumulator dtypes, packing, scales, and zero points |
+| Numerical behavior | Tolerance, reduction order, relaxed precision, and handling of exceptional values |
+| Route | Pipeline and function constants, execution scope, threadgroup size, and route selector |
+| Timing unit | GPU commit span, how you divide by dispatches, and the dependency pattern |
+| Reuse | Buffer lifetime, cache preparation, and repeated inputs |
+| Scope | Main shapes, held-out shapes, and where the production operator begins and ends |
 
-Read each candidate pipeline's limits. Compiling successfully does not establish that its actual dispatch or MPP participation scope is valid.
+Read the limits of each candidate pipeline. A kernel that compiles can still have an invalid dispatch size or MPP participation scope.
 
-## Comparison procedure
+## Follow the procedure
 
-1. Build the comparison variants from fixed source and compilation options. Record executable and pipeline identities.
-2. Validate the baseline and candidate with the same correctness cases, including tails and state.
-3. Profile a bounded workload separately to test the proposed bottleneck.
-4. Calibrate unchanged-baseline A/A runs through the acceptance harness.
-5. Run interleaved baseline/candidate comparisons with the declared warm-up and cooldown.
-6. Check the frozen candidate on held-out shapes and in the production operator.
-7. Independently repeat the comparison with the frozen candidate, then accept, reject or invalidate it using its predeclared gates.
+1. Build the variants from fixed source and compilation options. Record which executable and pipelines you built.
+2. Check the baseline and the candidate with the same correctness cases, including tails and state.
+3. Profile a small workload separately to test the bottleneck you suspect.
+4. Run the unchanged baseline against itself (A/A) through the harness that will decide the result, to calibrate it.
+5. Run interleaved baseline and candidate comparisons, with the warm-up and cooldown you declared.
+6. Freeze the candidate, then check it on held-out shapes and in the production operator.
+7. Repeat the comparison independently with the frozen candidate. Accept, reject, or invalidate it with the criteria you set in advance.
 
-Choose the sample count and minimum gain from measured noise and application requirements. No numerical gate in this book is a universal hardware property.
+Choose the sample count and the minimum gain from the noise you measure and from what your app needs. No threshold in this book is a universal property of the hardware.
 
-## Correctness
+## Check correctness
 
-| Check | Purpose |
+The following table shows what each check catches.
+
+| Check | Why |
 | --- | --- |
-| Independent reference | Avoid reproducing the same implementation error |
-| Aligned and tail dimensions | Exercise full and partial tiles |
-| Poisoned output/padding and guards | Detect short writes, out-of-range writes and no-op paths |
-| Repeated execution | Expose stale state, initialization and ordering errors |
-| Signedness and magnitude coverage | Expose format, conversion, overflow and accumulation mistakes |
-| Per-step recurrent state | Prevent final-output agreement from hiding a wrong state update |
-| Convergence and participation | Exercise active-mask and barrier contracts |
-| Stated tolerance | Preserve the approved arithmetic contract; never loosen it after failure |
+| Independent reference | Avoids repeating the same implementation error |
+| Aligned and tail dimensions | Exercises full and partial tiles |
+| Poisoned output, padding, and guards | Detects short writes, out-of-range writes, and paths that do nothing |
+| Repeated execution | Exposes stale state, initialization, and ordering errors |
+| Range of signs and magnitudes | Exposes format, conversion, overflow, and accumulation mistakes |
+| Recurrent state at every step | Stops a correct final output from hiding a wrong state update |
+| Convergence and participation | Exercises the active-mask and barrier rules |
+| Stated tolerance | Preserves the agreed arithmetic; never loosen it after a failure |
 
-Bitwise comparison is useful when exact behavior is required. Arithmetic reordering or relaxed matrix precision requires an explicit error contract rather than an assumed bitwise guarantee.
+Compare bits when you need exact behavior. If you reorder arithmetic or relax matrix precision, state the error you allow instead of assuming identical bits.
 
-## Timing
+## Time the work
 
-Use the existing workload harness where it measures the intended unit. Keep capture, validation, tracing, inserted counters and competing benchmark processes out of acceptance runs.
+Use your existing benchmark when it measures the unit you care about. Keep capture, validation, tracing, inserted counters, and other benchmark processes out of the runs that decide the result.
 
-GPU start/end feedback measures a complete GPU span without adding timestamp commands. Divide by dispatch count only when the harness's dependency and repetition policy justify that normalization. Host wall time includes different costs.
+GPU start and end feedback measures a complete GPU span without adding timestamp commands. Divide it by the dispatch count only when the benchmark's dependencies and repetition make that valid. Host wall time includes other costs.
 
-`metal-perf ab run` verifies thermal/idle readiness via `AppleSMC` + `IOReport` (unless `--no-telemetry-gate`), runs every variant once per round in alternating ABBA order with an explicit cooldown and discarded leading rounds, samples live `AppleSMC` / `PMP0` / `GPU Stats` telemetry per run into `telemetry.json`, is `inconclusive` if `GPU_CLTM` throttled a kept run, and evaluates `net_gain_pct = gain_pct - lambda_pct * max(0, delta_loc) / 100` in `summary.json`. It checks the GPU temperature only with `--max-gpu-temp`:
+### Run an A/B comparison
+
+`metal-perf ab run` does the following:
+
+- **Waits until the GPU is ready.** It checks thermal and idle state through `AppleSMC` and `IOReport`, unless you pass `--no-telemetry-gate`. It checks the GPU temperature only with `--max-gpu-temp`.
+- **Interleaves.** It runs every variant once per round in alternating ABBA order, with a cooldown, and discards the leading rounds you specify.
+- **Records.** It samples `AppleSMC`, `PMP0`, and `GPU Stats` during each run and writes them to `telemetry.json`.
+- **Decides.** It evaluates `net_gain_pct = gain_pct - lambda_pct * max(0, delta_loc) / 100` in `summary.json`. The result is `inconclusive` if `GPU_CLTM` throttled a run that counts.
 
 ```sh
 metal-perf ab run \
@@ -61,31 +78,52 @@ metal-perf ab run \
   --metric '<one numeric capture group>' --out <owned output directory> --json
 ```
 
-The command is an example policy, not a sufficient sample size for every workload. Freeze a unit in the metric expression. If output can switch between ns, µs and ms, use an existing fixed-unit harness mode or explicitly validate conversion before comparison.
+This command is an example. Its sample size isn't enough for every workload.
 
-For paired rounds define `r = candidate_time / baseline_time`. The geometric mean of paired ratios is a useful summary; report the individual ratios and spread too. A ratio below one means less time. The unchanged-baseline control determines whether a difference is resolvable.
+> **Important:** Fix the unit in the metric expression. If the output can switch between ns, µs, and ms, use a mode of your benchmark with a fixed unit, or check the conversion before you compare.
 
-A positive control must change independently known work. For example, double a serialized, work-dominant dispatch count and compare raw GPU spans. A normalized per-dispatch metric would divide away this effect. Changing K is not automatically a 2× control because it can change layouts, tiles and cache behavior.
+### Summarize the rounds
 
-## Observer effects
+For paired rounds, define `r = candidate_time / baseline_time`. A ratio below one means less time. The geometric mean of the paired ratios is a useful summary, but report the individual ratios and their spread too. The unchanged-baseline control tells you whether a difference is large enough to see.
 
-Inserted timestamp commands can impose ordering. Precise timestamp granularity can split a pass; relaxed granularity can group work. If using internal timestamps beyond diagnosis, compare against uninstrumented feedback and check both overhead and candidate ranking.
+### Test the benchmark itself
 
-Counter collection, capture replay, high-state profiling and cold dispatches remain diagnostic even when their numbers are precise.
+A positive control changes the amount of work by a known factor. For example, double the number of serialized dispatches in a benchmark where they dominate, and compare raw GPU spans. A metric normalized per dispatch would divide this effect away.
 
-## Result interpretation
+Changing K isn't automatically a 2× control, because it can change layouts, tiles, and cache behavior.
 
-| Outcome | Required evidence |
+## Watch for observer effects
+
+Inserted timestamp commands can force an order. Precise timestamp granularity can split a pass, and relaxed granularity can group work. If you use internal timestamps for more than diagnosis, compare them with uninstrumented feedback. Check both the overhead and whether the candidates still rank the same.
+
+Counter collection, capture replay, high-state profiling, and cold dispatches are for diagnosis only, even when their numbers look precise.
+
+## Decide the result
+
+The following table shows what each outcome needs.
+
+| Outcome | What it needs |
 | --- | --- |
-| Accepted | Correctness passes, calibration passes, gain exceeds the declared gate, holdouts and production route pass, independent repeat confirms the result |
-| Rejected | Valid measurement does not meet the gate, or a required workload regresses |
-| Invalid | Measurement conditions or harness controls fail |
+| Accepted | Correctness and calibration pass, the gain exceeds the declared threshold, held-out shapes and the production route pass, and an independent repeat confirms it |
+| Rejected | A valid measurement misses the threshold, or a required workload gets slower |
+| Invalid | Measurement conditions or benchmark controls fail |
 | Incomplete | Required evidence is missing |
 
-Retain raw samples and condition records, including invalid runs. If performance cannot be distinguished within the calibrated noise, the measurement supplies no basis for selecting the more complex variant.
+Keep raw samples and condition records, including invalid runs. If you can't tell the versions apart within the calibrated noise, the measurement gives you no reason to choose the more complex one.
 
-## Reproducibility record
+## Keep a record
 
-Retain device/OS/compiler identity; source commit and diff; executable/library hashes; pipeline/function constants and limits; shape/layout; dispatch count and dependencies; raw samples; condition records; order and discarded rounds; calibration; numerical results; and decision criteria.
+Keep enough to repeat the comparison:
 
-Store raw traces and experiment records outside the source repository. The documentation should retain the result, scope and practical implication. [Compatibility](evidence.md) defines implementation scope.
+- **Environment:** device, OS, and compiler identity, and condition records
+- **Code:** source commit and diff, executable and library hashes, pipeline and function constants, and limits
+- **Work:** shape and layout, dispatch count, and dependencies
+- **Results:** raw samples, order and discarded rounds, calibration, numerical results, and decision criteria
+
+Store raw traces and experiment records outside the source repository. In documentation, keep the result, its scope, and what it means in practice. [Compatibility](evidence.md) defines the scope of this book's implementation details.
+
+## See also
+
+- [Controlling run conditions](telemetry.md): what to hold steady while you measure
+- [Profiling compute kernels](profiling.md): find the bottleneck first
+- [GPU metric reference](gpu-metrics.md): what each counter measures

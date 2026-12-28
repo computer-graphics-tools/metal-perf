@@ -1,72 +1,88 @@
 # M5 hardware
 
-An Apple GPU executes many SIMD groups while sharing arithmetic, memory and on-chip storage resources. M5 adds a Neural Accelerator to each GPU core. This GPU matrix hardware is separate from the CPU matrix coprocessor and the Neural Engine. [Apple's M5 ML overview](https://developer.apple.com/videos/play/tech-talks/111432/)
+Learn which parts of an M5 GPU your kernel uses, and which limits it must respect.
 
-## Device limits
+## Overview
 
-The following values describe the M5 Max reference configuration. API-visible limits and identities do not define physical resource capacities or performance ceilings.
+An Apple GPU runs many SIMD groups at once. They share the arithmetic units, the memory system, and the storage on the chip. M5 adds a Neural Accelerator to each GPU core. This matrix hardware is separate from the CPU's matrix coprocessor and from the Neural Engine. For Apple's introduction, see [the M5 machine learning overview](https://developer.apple.com/videos/play/tech-talks/111432/).
 
-| Property | Observed value | Kernel implication |
+Check the device limits first, then plan how data moves through your kernel. Some properties of the hardware aren't public, and this page lists them so that you don't rely on a guess.
+
+## Check the device limits
+
+The following table shows the values that an M5 Max reports. They're limits and identities from the API. They don't tell you physical capacities or peak performance.
+
+| Property | Observed value | What it means for your kernel |
 | --- | --- | --- |
-| GPU | Apple M5 Max, 40 cores | Retune on a different core count |
-| Unified memory | 128 GiB | CPU and GPU share a memory system; allocations still have ownership and synchronization rules |
-| Metal families | Apple10 and Metal4 supported; Apple11 unsupported | Gate routes with capability queries |
-| Maximum threadgroup memory | 32,768 bytes | Static plus dynamic allocation must fit the device and pipeline contracts |
-| Device maximum threadgroup dimensions | 1024 × 1024 × 1024 | These are per-axis limits; also obey the pipeline's total-thread limit |
-| Recommended working set | Approximately 107.5 GiB | A resource-management recommendation, not a cache size |
-| Public counter sets | Timestamp | Additional profiling counters are exposed through Xcode's tools; [`AGXG17XFamilyDevice`](counter-architecture.md) enforces `type == 1` (`AGXTimestampCounterHeap`) |
-| Counter sampling | Stage boundary supported; dispatch, draw, tile and blit boundaries unsupported | Confirmed in IDA Pro (`supportsCounterSampling:` returns `a3 == 0`); do not infer per-dispatch sampling |
-| GPU P-states (`pmgr` / `GPUPH`) | 13 active performance states (`P1` 338 MHz to `P13` 1,620 MHz) | Read directly via `voltage-states9` + `IOReport` `GPUPH`; thermal/power throttling shifts residency |
-| GPU timestamp frequency | 24 MHz | Approximately 41.7 ns per tick; resolution does not imply measurement accuracy |
+| GPU | Apple M5 Max, 40 cores | Tune again on a chip with a different core count |
+| Unified memory | 128 GiB | CPU and GPU share memory; ownership and synchronization rules still apply |
+| Metal families | Apple10 and Metal4 supported; Apple11 unsupported | Choose code paths with capability queries |
+| Maximum threadgroup memory | 32,768 bytes | Static plus dynamic allocation must fit the device and pipeline limits |
+| Device maximum threadgroup dimensions | 1024 × 1024 × 1024 | Limits per axis; the pipeline also limits total threads |
+| Recommended working set | Approximately 107.5 GiB | Advice for managing resources, not a cache size |
+| Public counter sets | Timestamp | Xcode's tools expose more counters; see [GPU counter architecture](counter-architecture.md) |
+| Counter sampling | Stage boundary supported; dispatch, draw, tile, and blit boundaries unsupported | You can't sample counters for each dispatch |
+| GPU P-states (`pmgr` / `GPUPH`) | 13 active performance states (`P1` 338 MHz to `P13` 1,620 MHz) | Read them through `voltage-states9` and `IOReport` `GPUPH`; heat and power limits change the time spent in each |
+| GPU timestamp frequency | 24 MHz | About 41.7 ns per tick; fine resolution isn't the same as accuracy |
 
-The device exposes a maximum; the compiled pipeline can impose a lower one. Read `threadExecutionWidth`, `maxTotalThreadsPerThreadgroup` and `staticThreadgroupMemoryLength` for each pipeline.
+The device sets the maximum, and a compiled pipeline can set a lower one. Read `threadExecutionWidth`, `maxTotalThreadsPerThreadgroup`, and `staticThreadgroupMemoryLength` for each pipeline.
 
-## Execution resources
+The device creates only one type of counter heap, `type == 1` (`AGXTimestampCounterHeap`), through `AGXG17XFamilyDevice`.
 
-| Resource | Role | Efficiency constraint |
-| --- | --- | --- |
-| Ordinary arithmetic paths | Scalar/vector arithmetic, conversion, address calculations and control | Operand preparation can limit a matrix-heavy kernel |
-| GPU Neural Accelerator | Matrix operations through supported TensorOps/MPP routes | Accepted types do not by themselves identify native multiplication precision |
-| Registers and private storage | Per-thread live values and temporary arrays | Long live ranges and spills can increase storage pressure and traffic |
-| Threadgroup storage | Data explicitly shared within a threadgroup | Staging adds stores, loads and synchronization; reuse must repay them |
-| Caches and unified memory | Serve resource accesses at different levels | Logical tensor bytes differ from measured traffic at each interface |
-| Occupancy management | Adjusts resident work in response to resource pressure | More resident SIMD groups do not guarantee more progress |
+## Plan for shared execution resources
 
-M5's second-generation Dynamic Caching manages on-chip storage used by shader data. Register pressure, L1 pressure and stalled memory requests can influence its occupancy target. Absolute cache sizes and register-file capacity are not established here. [Measured residency](counter-architecture.md#occupancy-limits-and-static-compiler-reflection) shows that M5 does not follow the fixed register tiers of M1. [Apple's architecture and profiling overview](https://developer.apple.com/videos/play/tech-talks/111431/)
+- **Ordinary arithmetic paths** do scalar and vector arithmetic, conversions, address calculations, and control flow. Preparing operands here can limit a kernel that's mostly matrix math.
+- **The GPU Neural Accelerator** does matrix operations through supported TensorOps and MPP routes. A data type that the API accepts isn't always the precision the hardware multiplies in.
+- **Registers and private storage** hold each thread's live values and temporary arrays. Values that stay live for long, and spills, can add storage pressure and memory traffic.
+- **Threadgroup storage** holds data that a threadgroup shares. Staging data there adds stores, loads, and synchronization, so you need enough reuse to pay for them.
+- **Caches and unified memory** serve accesses at different levels. The size of your tensors differs from the traffic measured at each level.
+- **Occupancy management** adjusts how many SIMD groups are resident when resources run short. More resident groups don't guarantee more progress.
 
-## Memory model for kernel design
+M5's second-generation Dynamic Caching manages the on-chip storage that shaders use. Register pressure, L1 pressure, and stalled memory requests can all change its occupancy target. Absolute cache sizes and register-file capacity aren't known. [Measured residency](counter-architecture.md#know-the-occupancy-limits) shows that M5 doesn't follow the fixed register tiers of M1. For more, see [Apple's architecture and profiling overview](https://developer.apple.com/videos/play/tech-talks/111431/).
+
+## Follow the data through memory
 
 ![Data flows from unified memory through the GPU caches to registers or threadgroup storage, then to arithmetic, and back to the caches.](images/memory-paths.svg)
 
-This diagram shows logical data movement. It does not specify physical cache banks, port counts or placement.
+The figure shows how data moves logically. It doesn't show physical cache banks, port counts, or placement.
 
-| Design decision | Required accounting |
+When you design a kernel, count the full cost of each choice:
+
+| Design choice | What to count |
 | --- | --- |
-| Contiguous/vector loads | Alignment, valid lanes, useful bytes and actual access pattern |
-| Cache reuse | Working-set size, repeated-buffer policy and measured interface traffic |
-| Threadgroup staging | Source reads + staging writes/reads + barriers + storage pressure |
-| Quantized storage | Packed codes + scales/zero points + unpacking/conversion + activation preparation |
-| CPU/GPU overlap | Resource synchronization, shared bandwidth and interference |
-| Private arrays | Whether indexing remains in registers or produces stack/private accesses |
+| Contiguous or vector loads | Alignment, valid lanes, useful bytes, and the actual access pattern |
+| Cache reuse | Working-set size, repeated-buffer policy, and measured traffic at each interface |
+| Threadgroup staging | Source reads, staging writes and reads, barriers, and storage pressure |
+| Quantized storage | Packed codes, scales and zero points, unpacking and conversion, and activation preparation |
+| CPU and GPU overlap | Resource synchronization, shared bandwidth, and interference |
+| Private arrays | Whether indexing stays in registers or causes stack or private accesses |
 
-## Matrix paths
+## Choose a matrix path
 
-| Programming surface | Verified observation | Boundary |
+The following table shows which native instructions appear in tested shaders for each programming interface.
+
+| Programming interface | What tested shaders contain | What it doesn't tell you |
 | --- | --- | --- |
-| Public 8×8 SIMD-group matrix operations | Selected half-input/float-output shaders contain family-56 matrix instructions | Does not specify the physical array or peak throughput |
-| MPP/TensorOps 16×16×16 floating operation | Selected half/BF16 shaders contain family-64 matrix instructions | Source tile size is not physical array geometry |
-| MPP/TensorOps integer operation | Selected signed/unsigned INT8 shaders contain family-77 matrix instructions | Packed low-bit storage is a separate question |
-| Mixed half × INT8 | Tested implementation converts integer operands before floating matrix operations | Does not establish native mixed-format multiplication |
+| Public 8×8 SIMD-group matrix operations | Family-56 matrix instructions, in selected half-input, float-output shaders | The physical array or peak throughput |
+| MPP/TensorOps 16×16×16 floating-point operation | Family-64 matrix instructions, in selected half and BF16 shaders | Physical array size; the source tile size isn't it |
+| MPP/TensorOps integer operation | Family-77 matrix instructions, in selected signed and unsigned INT8 shaders | How packed low-bit storage behaves |
+| Mixed half × INT8 | Integer operands converted before floating-point matrix operations | Whether the hardware multiplies mixed formats natively |
 
-See the [instruction reference](instruction-set.md) for build-scoped forms and the [kernel design chapter](matmul.md) for choosing routes.
+To choose a route, see [Matrix operations](matmul.md). For the instruction forms in each build, see [Native instruction reference](instruction-set.md).
 
-## Limits that remain unknown
+## Know what's still unknown
 
-| Unknown | Consequence |
+| Unknown | What to do |
 | --- | --- |
-| Absolute matrix throughput by dtype | Use measured route controls; do not report a hardware-saturation percentage |
-| Cache capacities, bank mapping and replacement | Test layouts and working-set transitions; avoid importing M1/M4 constants |
-| Detailed instruction latency and issue width | Validate scheduling hypotheses with dependent and independent work |
-| Threadgroup placement and cross-die locality | Do not infer affinity from a dispatch index |
-| Fault, preemption and recovery scheduling | Public submission success does not describe these mechanisms |
-| Complete graphics and texture execution internals | Compute results cannot establish graphics behavior |
+| Absolute matrix throughput for each data type | Compare measured routes; don't report a percentage of hardware saturation |
+| Cache capacities, bank mapping, and replacement | Test layouts and working-set sizes; don't reuse M1 or M4 constants |
+| Detailed instruction latency and issue width | Test scheduling ideas with dependent and independent work |
+| Threadgroup placement and cross-die locality | Don't assume affinity from a dispatch index |
+| Fault, preemption, and recovery scheduling | Don't infer them from a successful submission |
+| Complete graphics and texture execution internals | Don't draw conclusions about graphics from compute results |
+
+## See also
+
+- [Threads, SIMD groups, and memory](gpu-execution.md): how a dispatch divides into threads.
+- [Compatibility and implementation scope](evidence.md): the reference configuration.
+- [Controlling run conditions](telemetry.md): what each chip's sensors report.

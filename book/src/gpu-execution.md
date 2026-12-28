@@ -1,61 +1,71 @@
-# GPU execution model
+# Threads, SIMD groups, and memory
 
-A compute dispatch divides its grid into threadgroups. Threads within a group cooperate through SIMD operations and threadgroup memory. Dispatch geometry, participation and synchronization are correctness contracts; register use and memory allocation determine which legal configurations run efficiently.
+Learn how Metal divides a dispatch, how threads cooperate, and what limits the work a core can hold.
 
-## Execution scopes
+## Overview
+
+A compute dispatch divides its grid into threadgroups. Threads in a threadgroup cooperate through SIMD operations and threadgroup memory.
+
+Get correctness first: dispatch geometry, participation, and synchronization are rules your kernel must follow. Among the configurations that follow them, register use and memory allocation decide which run efficiently.
+
+## Understand the execution levels
 
 ![A dispatch grid divides into threadgroups, SIMD groups, and threads. Threadgroups share threadgroup memory, and threads load from and store to device memory.](images/execution-levels.svg)
 
-| Scope | Available cooperation | Kernel consequence |
+| Level | How it cooperates | What it means for your kernel |
 | --- | --- | --- |
 | Thread | Private values and control flow | Long-lived values and dynamically indexed private arrays can increase register use or private-memory traffic |
-| SIMD group | Lane exchange, collectives and SIMD-group matrices | Read `pipeline.threadExecutionWidth`; it is 32 on the tested M5 Max. A branch can deactivate a subset of lanes |
-| Threadgroup | Threadgroup memory and group barriers; executes on one GPU core | Choose a tile with enough reuse to justify staging and synchronization |
-| Dispatch | Independent threadgroups accessing device memory | Do not require a particular group execution order or simultaneous residency |
-| Command stream | Dependent dispatches, resource lifetime and queue synchronization | Encode the required dependencies explicitly in Metal 4 |
+| SIMD group | Lane exchange, collectives, and SIMD-group matrices | Read `pipeline.threadExecutionWidth`; it's 32 on the tested M5 Max. A branch can deactivate some lanes |
+| Threadgroup | Threadgroup memory and group barriers; runs on one GPU core | Choose a tile with enough reuse to justify staging and synchronization |
+| Dispatch | Independent threadgroups that access device memory | Don't rely on group order or on groups being resident at the same time |
+| Command stream | Dependent dispatches, resource lifetime, and queue synchronization | Encode the dependencies explicitly in Metal 4 |
 
-An active mask identifies the lanes executing an instruction. A collective's result can depend on this mask as well as the lane values. Occupancy describes resident SIMD groups relative to the profiler's reported capacity; it is distinct from active-lane fraction and useful arithmetic throughput.
+An *active mask* identifies the lanes that run an instruction. The result of a collective, such as a sum across the SIMD group, can depend on this mask as well as on the lane values.
 
-## Pipeline and dispatch contracts
+*Occupancy* is the number of resident SIMD groups relative to the capacity that the profiler reports. It isn't the fraction of active lanes, and it isn't useful arithmetic throughput.
 
-| Property | Set or queried through | Required check |
+## Check pipeline and dispatch limits
+
+| Property | Where to set or read it | What to check |
 | --- | --- | --- |
-| Threadgroup thread limit | MSL `max_total_threads_per_threadgroup`, pipeline descriptor and `pipeline.maxTotalThreadsPerThreadgroup` | Launch no more threads than the compiled pipeline permits |
+| Threadgroup thread limit | MSL `max_total_threads_per_threadgroup`, the pipeline descriptor, and `pipeline.maxTotalThreadsPerThreadgroup` | Launch no more threads than the compiled pipeline permits |
 | SIMD width | `pipeline.threadExecutionWidth` | Use complete SIMD groups when the algorithm or collective requires them |
 | Static threadgroup storage | MSL `threadgroup` allocations; `pipeline.staticThreadgroupMemoryLength` | Include it in the total shared allocation |
 | Dynamic threadgroup storage | Encoder `setThreadgroupMemoryLength` | Static plus dynamic storage must fit `device.maxThreadgroupMemoryLength` |
-| Tile, dtype and layout | Templates, source definitions and function specialization | Cache and dispatch the pipeline matching the actual tensor contract |
+| Tile, data type, and layout | Templates, source definitions, and function specialization | Cache and dispatch the pipeline that matches the actual tensors |
 | MPP single-group scope | `execution_simdgroup` | Every thread in that SIMD group calls `run` uniformly; different SIMD groups may diverge |
 | MPP multiple-group scope | `execution_simdgroups<N>` | Every thread in the configured scope calls `run` uniformly; MSL 4.1 TensorOps supports N=1 or all SIMD groups in the threadgroup |
 
-The tested device exposes a 32,768-byte threadgroup-memory limit and per-axis threadgroup limits of 1,024. The pipeline's total-thread limit is a separate constraint. These are API limits, not measurements of physical storage or resident threadgroups. See [hardware limits](m5-hardware.md).
+The tested device allows 32,768 bytes of threadgroup memory and 1,024 threads along each threadgroup axis. The pipeline's limit on total threads is separate. These are API limits, not measurements of physical storage or of resident threadgroups. See [M5 hardware](m5-hardware.md).
 
-`dispatchThreadgroups` specifies a grid in complete threadgroups. `dispatchThreads` specifies a thread grid and can produce smaller edge groups. Tail handling must preserve the participation contract of cooperative loads, barriers and matrix operations.
+Choose the dispatch call that fits your grid. `dispatchThreadgroups` takes a grid of complete threadgroups. `dispatchThreads` takes a grid of threads and can produce smaller groups at the edges. If you handle the tail separately, cooperative loads, barriers, and matrix operations must still see all the threads they need.
 
-A whole-SIMD-group predicate can guard a single-group matrix operation; a predicate that excludes only some lanes cannot satisfy that operation's uniform-participation contract. Before skipping a group, also account for any shared-memory writes needed by other groups. Thread-private cooperative tensors do not, by themselves, require a threadgroup barrier. [MSL 4.1, §7.2](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf)
+You can guard a single-group matrix operation with a condition that's the same for the whole SIMD group. A condition that excludes only some lanes breaks the uniform-participation rule. Before you skip a group, account for any shared-memory writes that other groups need. Thread-private cooperative tensors don't need a threadgroup barrier by themselves. See [MSL 4.1, §7.2](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf).
 
-## Active-lane rank and count
+## Count active lanes
 
-For integer input `1u`, `simd_prefix_exclusive_sum` gives a lane's rank among lower-index active lanes, and `simd_sum` gives the number of active lanes. These differ from the lane index, the number of valid invocations launched and the nominal SIMD width.
+For the integer input `1u`, `simd_prefix_exclusive_sum` returns a lane's rank among the active lanes with a lower index. `simd_sum` returns the number of active lanes. Neither is the lane index, the number of valid invocations launched, or the nominal SIMD width.
 
-| Quantity | Example: 16 valid lanes, odd lanes active, observing lane 3 |
+The following table shows the difference for 16 valid lanes with the odd lanes active, seen from lane 3.
+
+| Quantity | Value |
 | --- | ---: |
 | Nominal pipeline SIMD width | 32 |
 | Valid invocations from the launch | 16 |
 | Active-lane rank | 1 |
 | Active-lane count | 8 |
 
-An empty active set executes no collective call and produces no per-lane result. An unchanged output slot is not a numeric zero count.
+If no lanes are active, the collective doesn't run and no lane gets a result. An output slot that didn't change isn't a count of zero.
 
-The reference compiler also exposes private `i32()` intrinsics `llvm.agx2.previous.simd.valid.count` and `llvm.agx2.total.simd.valid.count`. Their directly read forms correspond to active rank/count in the covered masked control flow. Read modifiers and arbitrary reconvergence remain unspecified. See [native forms](instruction-set.md#active-lane-count-implementations).
+The reference compiler also has the private `i32()` intrinsics `llvm.agx2.previous.simd.valid.count` and `llvm.agx2.total.simd.valid.count`. In the masked control flow tested, reading them directly gives the active rank and the active count. Their behavior with read modifiers and arbitrary reconvergence is unknown. See [native forms](instruction-set.md#active-lane-count-implementations).
 
-## Collective correctness
+## Keep collectives correct
 
-A SIMD reduction uses the lanes active at its call. If only lane 17 participates with value 2, a sum returns 2 even when inactive lanes hold 10. `simd_is_first()` identifies the first active lane, which need not be lane zero. Matrix operations have additional uniform-participation requirements. The [Metal Shading Language specification](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf) defines the operation-specific contracts.
+A SIMD reduction uses the lanes that are active when you call it. If only lane 17 participates, with the value 2, the sum is 2 even when inactive lanes hold 10. `simd_is_first()` identifies the first active lane, which might not be lane zero. Matrix operations also require uniform participation. The [Metal Shading Language specification](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf) defines the rules for each operation.
 
-### Compiler limitation
+### Avoid a compiler issue with masked collectives
 
-Compiler `32023.921.6` has a participation-sensitive optimization issue in certain conditional half/SIMD/quad forms. One affected source shape is:
+Compiler `32023.921.6` can optimize some conditional half, SIMD, and quad forms incorrectly, so that the wrong lanes participate. The following code has one of the affected shapes:
 
 ```metal
 uint4 v = input[i];
@@ -64,42 +74,48 @@ if (v.y != 0u)
     output[i] = uint4(uint(simd_sum(half(v.x))), lane, sg, width);
 ```
 
-| Property | Limitation |
-| --- | --- |
-| Conditional half collectives and selected quad/first-active operations | Optimized forms can include inactive lanes or identify the wrong active subset |
-| Branch flattening | `gpu-flattencfg` can remove the condition around the participation-sensitive operation |
-| Source reordering or `-O0` | Can change the lowering; neither is a universal workaround |
+- **What goes wrong.** Optimized conditional half collectives, and selected quad and first-active operations, can include inactive lanes or identify the wrong active lanes.
+- **Why.** `gpu-flattencfg`, which flattens branches, can remove the condition around the operation.
+- **What doesn't reliably help.** Reordering the source or using `-O0` can change the generated code, but neither is a general workaround.
 
-Preserve active-subset semantics when changing source order, dtype or optimization settings. Full-group correctness does not establish masked correctness. The [compiler reference](compiler.md#participation-sensitive-optimization) describes the transformation boundary.
+> **Important:** A kernel that's correct for full SIMD groups can still be wrong for masked ones. Test with inactive lanes whenever you change source order, data type, or optimization settings.
 
-## Synchronization and memory ordering
+For the transformation itself, see [Compilation and specialization](compiler.md#participation-sensitive-optimization).
 
-A barrier coordinates participating threads and orders the memory domains selected by its flags. An atomic operation makes its update indivisible; it does not automatically publish unrelated data. Visibility, execution order and forward progress are separate requirements.
+## Synchronize threads and memory
 
-| Dependency | Required mechanism | Constraint |
+A barrier makes participating threads wait for each other and orders the memory that its flags select. An atomic operation makes its own update indivisible. It doesn't automatically make other data visible. Visibility, execution order, and forward progress are separate requirements.
+
+| Dependency | What to use | What to watch for |
 | --- | --- | --- |
-| Threads produce and consume a shared tile | Appropriate SIMD-group or threadgroup barrier and memory flags | Preserve the participation contract and all writes required by surviving consumers |
-| Threads publish device data through an atomic flag | The memory-order and scope contract supported by the chosen API | A relaxed flag alone does not establish publication of other accesses |
-| Dispatch B consumes dispatch A's output | Metal 4 barrier, fence or event appropriate to the dependency | Metal 4 has no automatic driver hazard tracking |
-| GPU work uses a resource | Resource lifetime and residency management | Residency does not establish producer/consumer ordering |
-| One group waits for another group in the same dispatch | No general scheduling guarantee is established here | A group may wait while the producer has no execution resources; prefer a dispatch dependency |
+| Threads produce and consume a shared tile | SIMD-group or threadgroup barrier with the right memory flags | All required threads must participate, and all writes that remaining consumers need must happen |
+| Threads publish device data through an atomic flag | The memory order and scope that the API supports | A relaxed flag alone doesn't publish other accesses |
+| Dispatch B consumes dispatch A's output | A Metal 4 barrier, fence, or event that fits the dependency | Metal 4 has no automatic driver hazard tracking |
+| GPU work uses a resource | Resource lifetime and residency management | Residency doesn't order a producer and its consumer |
+| One group waits for another group in the same dispatch | A dependency between dispatches instead | No general scheduling guarantee is known; a group can wait while the producer has no resources to run |
 
-For Apple silicon, [MSL 4.1, §6.10.1](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf) specifies that threads which have ended no longer block execution of a threadgroup barrier. This does not make an early return safe when those threads own required shared-tile writes. Termination, divergence at a barrier and missing producers are separate conditions.
+On Apple silicon, threads that have ended no longer block a threadgroup barrier, as [MSL 4.1, §6.10.1](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf) specifies. An early return still isn't safe if those threads owe writes to a shared tile. Thread termination, divergence at a barrier, and missing producers are separate conditions.
 
-## Resource budgets and efficiency
+## Balance resources against reuse
 
-| Change | Potential benefit | Cost to verify |
+| Change | What you can gain | What to check |
 | --- | --- | --- |
 | Larger threadgroup tile | More reuse and less repeated address work | More registers or threadgroup storage; fewer resident groups |
-| More independent accumulators | Hide dependent arithmetic latency | Longer live ranges, register pressure and possible spills |
-| More SIMD groups per threadgroup | More work sharing and concurrent memory requests | Barriers, shared allocation and less flexible placement |
-| Two staging buffers | Opportunity to prepare the next tile during current work | Doubled staging allocation and additional synchronization |
-| Separate full tiles from tails | Remove checks from common tiles | Additional specialization; tail path must remain correct |
+| More independent accumulators | Hidden latency of dependent arithmetic | Longer live ranges, register pressure, and possible spills |
+| More SIMD groups in each threadgroup | More shared work and concurrent memory requests | Barriers, shared allocation, and less flexible placement |
+| Two staging buffers | Time to prepare the next tile during current work | Twice the staging allocation, and more synchronization |
+| Separate code for full tiles and tails | No checks in common tiles | More specialization; the tail path must stay correct |
 
-Read compiled registers, spills and occupancy counters in an attributed [profile](profiling.md). High occupancy can help hide latency, but does not prove high memory or matrix utilization. Tune resource use against the measured limiting unit; do not optimize occupancy as an isolated percentage.
+Read the compiled registers, spills, and occupancy counters in a [profile](profiling.md) that attributes them to your kernel. High occupancy can help hide latency, but it doesn't prove high memory or matrix utilization. Tune against the unit that measurements show is the limit, and don't treat occupancy as a goal by itself.
 
-## Metal 4 command execution
+## Run commands with Metal 4
 
-`MTL4CommandAllocator` supplies storage for command buffers. A compute encoder records dispatches and synchronization; `MTL4CommandQueue` commits the work. Keep resources resident and alive until GPU use completes. Build pipelines once and cache them using all function constants and compilation options that affect their behavior.
+`MTL4CommandAllocator` supplies the storage for command buffers. A compute encoder records dispatches and synchronization, and `MTL4CommandQueue` commits the work. Keep resources resident and alive until the GPU finishes with them. Build each pipeline once, and cache it by all function constants and compilation options that affect its behavior.
 
-`MTL4CommitFeedback.GPUEndTime - GPUStartTime` measures the GPU span of a commit, including its internal gaps. It does not isolate one dispatch in a multi-dispatch commit. `MTL4CounterHeap` timestamps can provide finer intervals, but inserted stamps can change scheduling. Keep [profiling](profiling.md) separate from [performance acceptance](autotuning.md).
+To time a commit, use `MTL4CommitFeedback.GPUEndTime - GPUStartTime`. This span includes gaps inside the commit, so it doesn't isolate one dispatch among several. `MTL4CounterHeap` timestamps can give finer intervals, but adding them can change scheduling. Keep [profiling](profiling.md) separate from [performance comparison](autotuning.md).
+
+## See also
+
+- [Submission and scheduling](scheduler.md): how work reaches the GPU.
+- [Multiplying matrices efficiently](matmul.md): how to divide a matrix multiplication into tiles.
+- [GPU metric reference](gpu-metrics.md): what occupancy and utilization counters mean.
