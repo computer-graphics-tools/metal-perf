@@ -42,7 +42,7 @@ both through a strict three-tier evidence loop in `metal-perf` (`--json` on ever
 See `references/scientific-loop.md` for the full causal identifiability rules and prompt.
 
 1. **Baseline roofline & trace**: Measure `metal-perf roofline --json` once per machine (`chip.read_gbs`,
-   `chip.fp32_gflops`, `chip.fp16_gflops`) and repeat it if `disturbances` is not empty.
+   `chip.fp32_gflops`, `chip.fp16_gflops`, `chip.matrix[].gmacs`) and repeat it if `disturbances` is not empty.
    Capture a tiny trace with `metal-perf capture`, run batched `metal-perf profile`, inspect
    `metal-perf shaders`, and run `metal-perf counters <dir> --encoder N --peak-bw-gbs <GB/s> --json`.
 2. **Tier 1 (static screen, zero GPU run)**: Before benchmarking an edit, run

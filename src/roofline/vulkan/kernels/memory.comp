@@ -1,0 +1,26 @@
+#version 460
+// glslangValidator -V --target-env vulkan1.3 memory.comp -o read.spv
+// glslangValidator -V --target-env vulkan1.3 -DCOPY memory.comp -o copy.spv
+// glslangValidator -V --target-env vulkan1.3 -DFILL memory.comp -o fill.spv
+#extension GL_EXT_buffer_reference : require
+layout(local_size_x = 256) in;
+layout(buffer_reference, std430) buffer Data { uvec4 values[]; };
+layout(push_constant, std430) uniform Push { Data source; Data result; uint rounds; uint one; };
+const uint LOADS = 16;
+
+// A group owns 64 KiB. Neighboring threads read neighboring values, so that a subgroup reads whole cache lines.
+void main() {
+    uint first = gl_WorkGroupID.x * LOADS * 256 + gl_LocalInvocationIndex;
+    uvec4 sum = uvec4(0);
+    for (uint i = first; i < first + LOADS * 256; i += 256) {
+#if defined(FILL)
+        source.values[i] = i * uvec4(2654435761u, 2246822519u, 3266489917u, 668265263u);
+#elif defined(COPY)
+        result.values[i] = source.values[i];
+#else
+        sum ^= source.values[i];
+#endif
+    }
+    // Never true, but the compiler cannot know.
+    if (all(equal(sum, uvec4(one)))) result.values[0] = sum;
+}

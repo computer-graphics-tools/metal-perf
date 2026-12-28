@@ -1,0 +1,26 @@
+#version 460
+// glslangValidator -V --target-env vulkan1.3 -DLANES=vec4 multiply_add.comp -o fma32.spv
+// glslangValidator -V --target-env vulkan1.3 -DLANES=f16vec4 multiply_add.comp -o fma16.spv
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_control_flow_attributes : require
+layout(local_size_x = 256) in;
+layout(buffer_reference, std430) buffer Data { uvec4 values[]; };
+layout(push_constant, std430) uniform Push { Data source; Data result; uint rounds; uint one; };
+
+// Eight independent chains, 16 steps per round.
+void main() {
+    float thread = float(gl_LocalInvocationIndex % 8 + one);
+    LANES scale = LANES(0.5 + thread / 32.0), offset = LANES(thread);
+    LANES chains[2];
+    chains[0] = LANES(1, 2, 3, 4) * offset;
+    chains[1] = LANES(5, 6, 7, 8) * offset;
+    for (uint round = 0; round < rounds; ++round) {
+        [[unroll]] for (uint i = 0; i < 16; ++i) {
+            chains[0] = fma(scale, chains[0], offset);
+            chains[1] = fma(scale, chains[1], offset);
+        }
+    }
+    // Never true, but the compiler cannot know.
+    if (dot(vec4(chains[0] + chains[1]), vec4(1)) == -77.0) result.values[0] = uvec4(one);
+}

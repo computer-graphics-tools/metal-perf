@@ -1,19 +1,24 @@
-use std::{num::NonZeroUsize, time::Duration};
+use std::num::NonZeroUsize;
+#[cfg(target_os = "macos")]
+use std::time::Duration;
 
 use clap::Args;
 use serde::Serialize;
 
+#[cfg(target_os = "macos")]
+use crate::apple::telemetry::Sampler;
 use crate::{
     cli::{Error, output::print_json},
     roofline::{Bound, ChipLimits, KernelLimit, Precision, Work},
-    telemetry::Sampler,
 };
 
+#[cfg(target_os = "macos")]
 const IDLE_CHECK: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Args)]
 pub struct RooflineArgs {
-    /// Floating-point operations of one kernel run; a fused multiply-add counts as two
+    /// Floating-point operations of one kernel run on the shader cores, without its matrix units; a fused multiply-add
+    /// counts as two
     #[arg(long, requires = "dram_bytes")]
     flops: Option<f64>,
     /// Bytes one kernel run moves to and from DRAM
@@ -42,13 +47,24 @@ struct RooflineReport {
     kernel: Option<KernelLimit>,
     /// Share of the limit that the measured time reaches.
     achieved_pct: Option<f64>,
-    /// Why the ceilings may be too low, such as other work on the GPU. Empty on an idle, cool machine.
-    disturbances: Vec<String>,
+    /// Why the ceilings may be too low, such as other work on the GPU. Empty on an idle, cool machine, `None` where the
+    /// system does not tell.
+    disturbances: Option<Vec<String>>,
+}
+
+#[cfg(target_os = "macos")]
+fn disturbances() -> Result<Option<Vec<String>>, Error> {
+    Ok(Some(Sampler::open()?.sample(IDLE_CHECK)?.unready_reasons(None)))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn disturbances() -> Result<Option<Vec<String>>, Error> {
+    Ok(None)
 }
 
 impl RooflineArgs {
     pub fn run(&self) -> Result<(), Error> {
-        let disturbances = Sampler::open()?.sample(IDLE_CHECK)?.unready_reasons(None);
+        let disturbances = disturbances()?;
         let chip = ChipLimits::measure(self.gib, self.repeats)?;
         let work = self.flops.zip(self.dram_bytes).map(|(flops, dram_bytes)| Work {
             flops,
@@ -67,12 +83,15 @@ impl RooflineArgs {
             disturbances,
         };
         if self.json {
-            return print_json("roofline", &report);
+            return Ok(print_json("roofline", &report)?);
         }
         let chip = &report.chip;
         println!("device {}", chip.device);
         println!("compute:  {:.0} GFLOP/s fp32, {:.0} GFLOP/s fp16", chip.fp32_gflops, chip.fp16_gflops);
         println!("memory:   {:.1} GB/s read, {:.1} GB/s copy", chip.read_gbs, chip.copy_gbs);
+        for rate in &chip.matrix {
+            println!("matrix:   {:.0} GMAC/s {:?} to {:?}", rate.gmacs, rate.inputs, rate.sums);
+        }
         println!(
             "balance:  {:.1} FLOP/byte fp32, {:.1} fp16; kernels below it are limited by memory",
             chip.fp32_gflops / chip.read_gbs,
@@ -88,7 +107,7 @@ impl RooflineArgs {
                 kernel.flops_per_byte, kernel.attainable_gflops, kernel.fastest_ms
             );
         }
-        for disturbance in &report.disturbances {
+        for disturbance in report.disturbances.iter().flatten() {
             println!("warning:  the ceilings may be too low: {disturbance}");
         }
         if let Some(achieved) = report.achieved_pct {

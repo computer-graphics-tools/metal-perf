@@ -1,6 +1,7 @@
 # metal-perf
 
-Performance instruments for Apple silicon, as a command-line tool and a Rust library. GPU first: static shader
+Performance instruments for GPUs, as a command-line tool and a Rust library. `roofline` measures what a chip can do at
+most, through Metal on macOS and Vulkan elsewhere. Everything else is for Apple silicon. GPU first: static shader
 analysis, traces, hardware counters and memory bandwidth. Around it: CPU, Neural Engine, memory, power,
 temperatures and per-process use, all without `sudo`. A/B runs turn measurements into a verdict.
 
@@ -15,7 +16,7 @@ cargo install metal-perf --locked
 
 Requirements:
 
-- macOS on Apple silicon.
+- macOS on Apple silicon. Only `roofline` runs on Windows and Linux, on a GPU with a Vulkan 1.3 driver and 16-bit floats.
 - Xcode 27 or later for `capture` and `profile` (`gpucapture` and `gpudebug`).
 - The Metal toolchain for `shader` with `--arch`, `--define` or `--include` and `air` (`xcrun metal-tt`,
   `xcrun metal-objdump`). Install with `xcodebuild -downloadComponent MetalToolchain` if missing.
@@ -28,7 +29,7 @@ Requirements:
 - **JSON.** Every command except `capture` and `profile` takes `--json` and prints
   `{"meta": {schema, version, command, host}, "result": …}`.
 - **Remote Macs.** `metal-perf --host <ssh destination> …` runs the command there. It must be installed there,
-  and file paths are paths there.
+  and file paths are paths there. From Windows and Linux only `roofline` can be sent.
 - **Exit codes.** `ab` exits with 0 for `keep`, 3 for `reject` and 4 for `inconclusive`. A comparison of three or more
   variants has no single verdict and exits with 0. Wrong arguments exit with 2 and every other failure with 1; `telemetry run`
   also exits with 1 when its command fails. A verdict needs at least four paired rounds after warm-up, a 95% confidence
@@ -38,7 +39,7 @@ Requirements:
 
 ```toml
 [dependencies]
-metal-perf = { version = "0.2", default-features = false }
+metal-perf = { version = "0.4", default-features = false }
 ```
 
 ```rust,no_run
@@ -74,8 +75,10 @@ flowchart LR
 
 1. **Know the ceiling.** `metal-perf roofline [--json]` measures the chip's peak FP32 and FP16 multiply-add rate and its
    peak memory bandwidth. Add `--flops <N> --dram-bytes <N> [--fp16] [--gpu-ms <T>]` for one run of a kernel to learn
-   whether arithmetic or memory limits it, the fastest possible time, and how close the measured time is. It covers
-   the shader cores, not the Neural Accelerators, and warns when other GPU work lowers the ceilings.
+   whether arithmetic or memory limits it, the fastest possible time, and how close the measured time is. That covers
+   arithmetic on the shader cores, not on the matrix units. The command also
+   measures how fast the matrix units multiply: the Neural Accelerators in M5 and later GPU cores and, through Vulkan,
+   tensor cores and their like. On macOS it warns when other GPU work lowers the ceilings.
    `metal-perf bandwidth` measures only memory, for more grid sizes.
 2. **Screen shader edits before running them.**
    `metal-perf shader <file.metal|.metallib> --function <fn> --threads-per-tg <N> --grid-tgs <G> --json`

@@ -1,0 +1,42 @@
+#version 460
+// glslangValidator -V --target-env vulkan1.3 -DINPUT=int8_t -DSUM=int matrix.comp -o matrix_int8.spv
+// glslangValidator -V --target-env vulkan1.3 -DINPUT=float16_t -DSUM=float16_t matrix.comp -o matrix_fp16.spv
+// glslangValidator -V --target-env vulkan1.3 -DINPUT=float16_t -DSUM=float matrix.comp -o matrix_fp16_fp32.spv
+// glslangValidator -V --target-env vulkan1.3 -DINPUT=bfloat16_t -DSUM=float matrix.comp -o matrix_bf16_fp32.spv
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types : require
+#extension GL_EXT_bfloat16 : enable
+#extension GL_EXT_control_flow_attributes : require
+layout(local_size_x_id = 0) in;
+layout(constant_id = 1) const uint ROWS = 16;
+layout(constant_id = 2) const uint COLUMNS = 16;
+layout(constant_id = 3) const uint DEPTH = 32;
+layout(buffer_reference, std430) buffer Data { uvec4 values[]; };
+layout(push_constant, std430) uniform Push { Data source; Data result; uint rounds; uint one; };
+// The right factors add up to zero, so that a round adds nothing and the sums stay small and exact in every type.
+const float LEFT_FACTORS[4] = { 1, 1, 1, -1 };
+const float RIGHT_FACTORS[4] = { 1, -2, -3, 4 };
+
+// A round multiplies 16 different pairs, since a compiler may compute equal products once.
+// Reports if the sums do not end where they began, or if a last product of ones adds something else than its depth.
+void main() {
+    uint lane = gl_LocalInvocationIndex;
+    coopmat<INPUT, gl_ScopeSubgroup, ROWS, DEPTH, gl_MatrixUseA> left[4];
+    coopmat<INPUT, gl_ScopeSubgroup, DEPTH, COLUMNS, gl_MatrixUseB> right[4];
+    for (uint i = 0; i < 4; ++i) {
+        for (uint e = 0; e < left[i].length(); ++e) left[i][e] = INPUT(LEFT_FACTORS[i] * float((lane + e + i) % 3 + one));
+        for (uint e = 0; e < right[i].length(); ++e) right[i][e] = INPUT(RIGHT_FACTORS[i] * float((lane + e) % 2 + one));
+    }
+    coopmat<SUM, gl_ScopeSubgroup, ROWS, COLUMNS, gl_MatrixUseAccumulator> sums =
+        coopmat<SUM, gl_ScopeSubgroup, ROWS, COLUMNS, gl_MatrixUseAccumulator>(SUM(one));
+    for (uint round = 0; round < rounds; ++round)
+        [[unroll]] for (uint i = 0; i < 4; ++i)
+            [[unroll]] for (uint j = 0; j < 4; ++j) sums = coopMatMulAdd(left[i], right[j], sums);
+    left[0] = coopmat<INPUT, gl_ScopeSubgroup, ROWS, DEPTH, gl_MatrixUseA>(INPUT(one));
+    right[0] = coopmat<INPUT, gl_ScopeSubgroup, DEPTH, COLUMNS, gl_MatrixUseB>(INPUT(one));
+    sums = coopMatMulAdd(left[0], right[0], sums);
+    for (uint e = 0; e < sums.length(); ++e)
+        if (sums[e] != SUM(one + DEPTH)) result.values[0] = uvec4(one);
+}
