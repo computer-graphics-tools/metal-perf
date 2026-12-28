@@ -5,7 +5,7 @@
 //! - [`ab`]: interleaved A/B runs with a verdict that is `inconclusive` when the noise is too large.
 //! - [`shader`], [`air`], [`extract`], [`dwarf`]: what the compiler made of a kernel.
 //! - [`capture`], [`profile`]: GPU traces, hardware counters and time per shader.
-//! - [`bandwidth`], [`host`]: the machine's limits and identity.
+//! - [`bandwidth`], [`roofline`], [`host`]: the machine's limits and identity.
 //!
 //! A value that the system does not report is `None`, never zero. The `metal-perf` program is a thin layer over this
 //! library: [`cli`] parses and runs its command line, so other tools can embed it. Depend on this crate with
@@ -26,10 +26,12 @@ pub mod cli;
 pub mod dwarf;
 mod error;
 pub mod extract;
+mod gpu;
 mod gpu_binary;
 pub mod host;
 mod iokit;
 pub mod profile;
+pub mod roofline;
 pub mod shader;
 mod staging;
 mod statistics;

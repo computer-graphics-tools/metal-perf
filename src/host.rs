@@ -15,7 +15,7 @@ pub struct Host {
     pub model: Option<String>,
     pub cpu_levels: Vec<CpuLevel>,
     pub gpu_cores: Option<u32>,
-    /// `17` for the M5 family, whose compiler targets are `applegpu_g17*`.
+    /// `17` for the M5 family and A18 Pro, whose compiler targets are `applegpu_g17*`.
     pub gpu_generation: Option<u32>,
     pub gpu_driver: Option<String>,
     pub memory_bytes: Option<u64>,

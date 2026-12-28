@@ -183,7 +183,7 @@ pub fn summarize_watts(entries: &[StateEntry]) -> Option<f64> {
         total_residency += entry.residency;
         lower = upper;
     }
-    (total_residency > 0).then(|| weighted_sum / total_residency as f64)
+    (total_residency > 0).then_some(weighted_sum / total_residency as f64)
 }
 
 pub fn summarize_mem_latency(entries: &[StateEntry]) -> Option<f64> {

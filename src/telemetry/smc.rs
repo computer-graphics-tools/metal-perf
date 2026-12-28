@@ -92,12 +92,21 @@ pub struct SmcSnapshot {
     pub dram_temp_c: Option<f64>,
     pub cpu_temp_c: Option<f64>,
     pub ane_temp_c: Option<f64>,
+    /// Hottest sensor on the chip. The only GPU-side temperature that M1 and A18 Pro report.
+    pub die_temp_c: Option<f64>,
     pub fan_rpm: Vec<f64>,
     pub system_power_w: Option<f64>,
     pub dc_in_power_w: Option<f64>,
     pub soc_power_w: Option<f64>,
     pub pcpu_power_w: Option<f64>,
     pub mcpu_power_w: Option<f64>,
+}
+
+impl SmcSnapshot {
+    /// GPU temperature, or the hottest sensor on the chip where the GPU has none of its own.
+    pub fn gpu_or_die_temp_c(&self) -> Option<f64> {
+        self.gpu_temp_c.or(self.die_temp_c)
+    }
 }
 
 /// Persistent unprivileged user-client connection to `AppleSMC`.
@@ -121,7 +130,7 @@ impl SmcClient {
 
     pub fn sample(&mut self) -> SmcSnapshot {
         let gpu_temp_c = self.read_temp(*b"TVDG");
-        let dram_temp_c = self.read_temp(*b"TVMR").or_else(|| self.read_temp(*b"TVMX"));
+        let dram_temp_c = [*b"TVMR", *b"TVMX", *b"TRDX"].into_iter().find_map(|key| self.read_temp(key));
         let cpu_temp_c =
             self.read_temp(*b"TVDc").or_else(|| match (self.read_temp(*b"TVDP"), self.read_temp(*b"TVDM")) {
                 (Some(p), Some(m)) => Some(p.max(m)),
@@ -143,10 +152,15 @@ impl SmcClient {
             dram_temp_c,
             cpu_temp_c,
             ane_temp_c,
+            die_temp_c: self.read_temp(*b"TVD0"),
             fan_rpm,
             system_power_w: self.read_power(*b"PSTR"),
             dc_in_power_w: self.read_power(*b"PDTR"),
-            soc_power_w: self.read_power(*b"PHPS").or_else(|| self.read_power(*b"PHPC")),
+            // M4, M5 Pro and M6 leave `PHPS` at zero. A18 Pro has only `PPSM`, which equals `PHPC` on chips with both.
+            soc_power_w: [*b"PHPS", *b"PHPC", *b"PPSM"]
+                .into_iter()
+                .filter_map(|key| self.read_power(key))
+                .find(|&watts| watts > 0.0),
             pcpu_power_w: self.read_power(*b"PPSC"),
             mcpu_power_w: self.read_power(*b"PPMC"),
         }

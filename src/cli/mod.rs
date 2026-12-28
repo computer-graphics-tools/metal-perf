@@ -10,6 +10,7 @@ mod host;
 mod output;
 mod profile;
 mod remote;
+mod roofline;
 mod shader;
 mod telemetry;
 
@@ -28,6 +29,7 @@ use crate::{
         capture::CaptureArgs,
         host::HostArgs,
         profile::{CountersArgs, ProfileArgs, ShadersArgs},
+        roofline::RooflineArgs,
         shader::ShaderArgs,
         telemetry::TelemetryCommand,
     },
@@ -50,8 +52,10 @@ struct Cli {
 enum Command {
     /// Identify the chip, macOS and Xcode tools
     Host(HostArgs),
-    /// Measure peak GPU read and copy bandwidth: the roofline ceiling
+    /// Measure peak GPU read and copy bandwidth
     Bandwidth(BandwidthArgs),
+    /// Measure the chip's compute and memory ceilings and the fastest time they allow a kernel
+    Roofline(RooflineArgs),
     /// Registers, spills, occupancy cliffs and code size of a kernel, without running it
     Shader(ShaderArgs),
     /// GPU, CPU, Neural Engine, memory, power and temperatures, without privileges
@@ -94,6 +98,7 @@ impl Command {
         match self {
             Self::Host(arguments) => arguments.run()?,
             Self::Bandwidth(arguments) => arguments.run()?,
+            Self::Roofline(arguments) => arguments.run()?,
             Self::Shader(arguments) => arguments.run()?,
             Self::Telemetry(command) => {
                 if !command.run()? {

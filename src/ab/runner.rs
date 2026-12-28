@@ -86,7 +86,7 @@ impl Runner<'_> {
                 let mut temp_before = None;
                 if let (Some(sampler), Some(gate)) = (sampler.as_mut(), &cooldown.gate) {
                     let ready = sampler.wait_until_ready(READY_WINDOW, gate.max_gpu_temp, gate.timeout)?;
-                    temp_before = ready.smc.gpu_temp_c;
+                    temp_before = ready.smc.gpu_or_die_temp_c();
                 }
                 if let Some(run) = self.measure(variant, round, sampler.as_mut(), temp_before)? {
                     telemetry.push(run);
@@ -234,7 +234,7 @@ impl Runner<'_> {
             round,
             wall_ms: delta.duration_ms,
             gpu_temp_before_c,
-            gpu_temp_after_c: delta.smc.gpu_temp_c,
+            gpu_temp_after_c: delta.smc.gpu_or_die_temp_c(),
             gpu_freq_mhz: delta.gpu_freq_mhz,
             gpu_power_w: delta.gpu_power_w,
             gpu_energy_mj: delta.gpu_energy_mj,

@@ -2,14 +2,14 @@
 
 use std::num::NonZeroUsize;
 
-use metal::prelude::{
-    MTLBuffer, MTLCommandBuffer, MTLCommandBufferExt, MTLCommandEncoder, MTLCommandQueue, MTLComputeCommandEncoder,
-    MTLComputeCommandEncoderExt, MTLComputePipelineState, MTLDevice, MTLDeviceExt, MTLLibraryExt, MTLResourceOptions,
-    MTLSize, MetalError, ProtocolObject, Retained,
-};
+use metal::prelude::{MTLComputeCommandEncoder, MTLComputeCommandEncoderExt, MTLSize, MetalError};
 use serde::Serialize;
 
+use crate::gpu::Gpu;
+
 const THREADGROUP_WIDTH: usize = 1024;
+/// Grid sizes in threads that between them reach the peak on every chip from M1 to M6.
+pub const GRID_SIZES: [usize; 4] = [16_384, 65_536, 262_144, 1_048_576];
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -46,7 +46,7 @@ pub struct BandwidthReport {
     pub measurements: Vec<Measurement>,
 }
 
-/// Times reads and copies of buffers of `gib` GiB for every grid size and keeps the fastest of `repeats` runs.
+/// Times reads and copies of buffers of `gib` GiB for every grid size and keeps the fastest of at least `repeats` runs.
 /// Choose a size well above the system-level cache.
 pub fn measure(
     gib: f64,
@@ -108,78 +108,6 @@ fn validate_probe_shape(
         return Err(Error::Shape(format!("thread counts must be positive multiples of {THREADGROUP_WIDTH}")));
     }
     Ok((bytes, count))
-}
-
-struct Gpu {
-    device: Retained<ProtocolObject<dyn MTLDevice>>,
-    queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
-}
-
-impl Gpu {
-    fn new() -> Result<Self, Error> {
-        let device = <dyn MTLDevice>::system_default().ok_or(Error::NoDevice)?;
-        let queue = device.new_command_queue().ok_or(Error::Allocation("command queue"))?;
-        Ok(Self {
-            device,
-            queue,
-        })
-    }
-
-    fn name(&self) -> String {
-        self.device.name()
-    }
-
-    fn pipelines(
-        &self,
-        source: &str,
-        functions: &[&str],
-    ) -> Result<Vec<Retained<ProtocolObject<dyn MTLComputePipelineState>>>, Error> {
-        let library = self.device.new_library_with_source(source, None)?;
-        functions
-            .iter()
-            .map(|&name| {
-                let function = library.new_function(name).ok_or_else(|| Error::MissingFunction(name.to_owned()))?;
-                Ok(self.device.new_compute_pipeline_state_with_function(&function)?)
-            })
-            .collect()
-    }
-
-    fn private_buffer(
-        &self,
-        length: usize,
-    ) -> Result<Retained<ProtocolObject<dyn MTLBuffer>>, Error> {
-        self.device.new_buffer(length, MTLResourceOptions::STORAGE_MODE_PRIVATE).ok_or(Error::Allocation("buffer"))
-    }
-
-    fn timed(
-        &self,
-        encode: impl Fn(&ProtocolObject<dyn MTLComputeCommandEncoder>),
-    ) -> Result<f64, Error> {
-        let command_buffer = self.queue.command_buffer().ok_or(Error::Allocation("command buffer"))?;
-        let encoder = command_buffer.compute_command_encoder().ok_or(Error::Allocation("compute encoder"))?;
-        encode(&encoder);
-        encoder.end_encoding();
-        command_buffer.commit();
-        command_buffer.wait_until_completed();
-        if let Some(error) = command_buffer.error() {
-            return Err(Error::CommandBuffer(error));
-        }
-        let (begin, end) =
-            command_buffer.gpu_start_time().zip(command_buffer.gpu_end_time()).ok_or(Error::MissingTimestamps)?;
-        Ok(end - begin)
-    }
-
-    fn fastest_seconds(
-        &self,
-        repeats: NonZeroUsize,
-        encode: impl Fn(&ProtocolObject<dyn MTLComputeCommandEncoder>),
-    ) -> Result<f64, Error> {
-        let mut fastest = f64::INFINITY;
-        for _ in 0..repeats.get() {
-            fastest = fastest.min(self.timed(&encode)?);
-        }
-        Ok(fastest)
-    }
 }
 
 #[cfg(test)]

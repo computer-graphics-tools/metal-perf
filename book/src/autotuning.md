@@ -50,14 +50,14 @@ Use the existing workload harness where it measures the intended unit. Keep capt
 
 GPU start/end feedback measures a complete GPU span without adding timestamp commands. Divide by dispatch count only when the harness's dependency and repetition policy justify that normalization. Host wall time includes different costs.
 
-`metal-perf ab run` verifies thermal/idle readiness via `AppleSMC` + `IOReport` (unless `--no-telemetry-gate`), runs every variant once per round in alternating ABBA order with an explicit cooldown and discarded leading rounds, samples live `AppleSMC` / `PMP0` / `GPU Stats` telemetry per run into `telemetry.json`, automatically invalidates runs if `GPU_CLTM` throttles, and evaluates the LOC-regularized objective `J(code) = ms + lambda * max(0, delta_loc)` in `summary.json`:
+`metal-perf ab run` verifies thermal/idle readiness via `AppleSMC` + `IOReport` (unless `--no-telemetry-gate`), runs every variant once per round in alternating ABBA order with an explicit cooldown and discarded leading rounds, samples live `AppleSMC` / `PMP0` / `GPU Stats` telemetry per run into `telemetry.json`, is `inconclusive` if `GPU_CLTM` throttled a kept run, and evaluates `net_gain_pct = gain_pct - lambda_pct * max(0, delta_loc) / 100` in `summary.json`. It checks the GPU temperature only with `--max-gpu-temp`:
 
 ```sh
 metal-perf ab run \
   --variant 'baseline=<baseline command>' \
   --variant 'candidate=<candidate command>' \
   --rounds 5 --discard 1 --cooldown 20 \
-  --delta-loc 0 --lambda-ms 0.005 \
+  --max-gpu-temp 60 --delta-loc 0 --lambda-pct 0.15 \
   --metric '<one numeric capture group>' --out <owned output directory> --json
 ```
 

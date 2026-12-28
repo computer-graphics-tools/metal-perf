@@ -20,10 +20,11 @@ pub struct ClockTables {
 
 impl ClockTables {
     pub fn read() -> Self {
+        // M6 keeps the tables in a child of the power manager.
         let managers: Vec<Service> = Service::matching(c"AppleARMIODevice")
             .unwrap_or_default()
             .into_iter()
-            .filter(|service| service.name().as_deref() == Some("pmgr"))
+            .filter(|service| matches!(service.name().as_deref(), Some("pmgr" | "pmgr-child")))
             .collect();
         let table = |key: &str| {
             managers

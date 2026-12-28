@@ -28,7 +28,7 @@ impl CounterSeries {
                 count += 1;
             }
         }
-        ((count > 0).then(|| sum / count as f64), count)
+        ((count > 0).then_some(sum / count as f64), count)
     }
 }
 

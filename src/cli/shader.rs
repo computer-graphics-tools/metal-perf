@@ -113,7 +113,7 @@ fn print_report(report: &ShaderReport) {
         };
         println!("cliffs: gprs_until_next_drop={}{gain}{spill}", occupancy.gprs_until_next_drop);
     } else {
-        println!("occupancy: n/a (no model for this GPU generation)");
+        println!("occupancy: n/a (modeled only for M1-generation GPUs)");
     }
     if let Some(mix) = &stats.instruction_mix {
         println!(

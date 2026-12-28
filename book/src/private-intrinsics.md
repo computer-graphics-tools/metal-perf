@@ -108,7 +108,7 @@ applegpu-nt -arch applegpu_g17p -platform_version macos 27.0 27.0 -sysroot / lib
 
 ## Finding more
 
-1. Inspect intrinsic symbol strings inside versioned `usr/metal/<version>/bin/air-as` (`strings` with regex `llvm\.agx`), and use `metal-perf shader --arch <arch>` for static AGX3 occupancy and register/spill analysis.
+1. Inspect intrinsic symbol strings inside versioned `usr/metal/<version>/bin/air-as` (`strings` with regex `llvm\.agx`), and use `metal-perf shader --arch <arch>` for static register and spill analysis.
 2. Look for real call sites in Apple libraries with `metal-perf air <library> --top 200`, and read flag constants and operand preparation from the callers with `--function` and `--dump`.
 3. For semantics the IR cannot show, open the backend library's arm64 slice (`lipo -thin arm64`) in IDA through REA, start from strings next to the operation name, and follow their references into the lowering and encoding functions.
 4. Validate every new intrinsic against a CPU reference with outputs large enough that a wrong result exceeds the tolerance, then measure it with interleaved A/B runs.

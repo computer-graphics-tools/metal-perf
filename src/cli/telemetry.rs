@@ -149,9 +149,9 @@ impl WatchArgs {
                 number(telemetry.gpu_active_pct, 0),
                 number(telemetry.gpu_freq_mhz, 0),
                 number(telemetry.gpu_power_w, 1),
-                number(telemetry.smc.gpu_temp_c, 0),
+                number(telemetry.smc.gpu_or_die_temp_c(), 0),
                 clusters.join(" "),
-                number(telemetry.neural_engine.as_ref().map(|engine| engine.powered_pct), 0),
+                number(telemetry.neural_engine.as_ref().and_then(|engine| engine.powered_pct), 0),
                 number(telemetry.dram_total_gbs, 1),
                 number(telemetry.smc.system_power_w, 1),
             );
@@ -251,16 +251,19 @@ fn print_telemetry(telemetry: &TelemetryDelta) {
     }
     if let Some(engine) = &telemetry.neural_engine {
         println!(
-            "neural_engine:   powered {:.1}%, DRAM read {:.1} GB/s, write {:.1} GB/s",
-            engine.powered_pct, engine.dram_read_gbs, engine.dram_write_gbs
+            "neural_engine:   powered {}%, DRAM read {:.1} GB/s, write {:.1} GB/s",
+            number(engine.powered_pct, 1),
+            engine.dram_read_gbs,
+            engine.dram_write_gbs
         );
     }
     println!(
-        "temps (C):       GPU={}  DRAM={}  CPU={}  ANE={}",
+        "temps (C):       GPU={}  DRAM={}  CPU={}  ANE={}  die={}",
         number(smc.gpu_temp_c, 1),
         number(smc.dram_temp_c, 1),
         number(smc.cpu_temp_c, 1),
         number(smc.ane_temp_c, 1),
+        number(smc.die_temp_c, 1),
     );
     if !smc.fan_rpm.is_empty() {
         let fans: Vec<String> = smc.fan_rpm.iter().map(|rpm| format!("{rpm:.0}")).collect();

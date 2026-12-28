@@ -8,7 +8,7 @@ On the inspected toolchain, the public object tools cannot print AGX3 instructio
 `compiler_statistics.json`: instruction count, ALU, branch, FP16/FP32/INT16/INT32, device loads and
 stores, threadgroup loads and stores, temp and uniform registers, and spilled bytes. `metal-perf
 shaders` prints registers and spills next to each kernel. Compare them between variants: a change
-that adds 20 registers can cost more occupancy than its arithmetic saves.
+that adds 20 registers can cost more occupancy than its arithmetic saves, most directly on M1-generation GPUs.
 
 ## 2. DWARF in the compiled GPU binary
 
@@ -82,7 +82,7 @@ When a question is about data layout ("which lane owns which element of an MXU f
 access pattern coalesced"), write a tiny kernel that answers it directly:
 
 - To see element ownership, store `thread_index_in_simdgroup` into the output.
-- To inspect static register/spill/NAX-scratch pressure and exact AGX3 occupancy cliffs without running on the GPU (`<100 ms`), run `metal-perf shader <file.metal|.metallib> --function <fn> --threads-per-tg <N> --grid-tgs <G> --json` (uses `MTLPipelineOption 0x40003` or offline `xcrun metal-tt -arch <arch>` FlatBuffer `__GPU_METADATA`).
+- To inspect registers and spills without running on the GPU (NAX scratch only with `--arch`, occupancy tiers only for M1-generation GPUs), run `metal-perf shader <file.metal|.metallib> --function <fn> --threads-per-tg <N> --grid-tgs <G> --json` (uses `MTLPipelineOption 0x40003` or offline `xcrun metal-tt -arch <arch>` FlatBuffer `__GPU_METADATA`).
 - To compare memory access or layout changes cleanly on hardware, add a microbenchmark variant or run `metal-perf ab run` over the compiled kernels rather than relying on static byte counts.
 
 Compile it at runtime with `newLibraryWithSource` and read the result back. Such a probe settles in

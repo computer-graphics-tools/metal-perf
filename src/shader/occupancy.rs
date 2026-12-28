@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-/// The GPU generation (M5 family) whose limits these are, from the tables of Xcode's shader profiler.
-pub const MODELED_GENERATION: u32 = 17;
+/// The GPU generation (M1 family) whose limits these are, confirmed on an M1 at 14 register counts from 12 to 128.
+/// M3 and later chips allocate registers while a kernel runs: an M5 Pro keeps 58 SIMD groups of 57 registers where
+/// this model says 26, so it must not be applied to them. M2 was not measured.
+pub const MODELED_GENERATION: u32 = 13;
 const SIMD_WIDTH: u32 = 32;
 pub const MAX_SG_PER_CORE: u32 = 96;
 const MAX_TG_PER_CORE: u32 = 96;
@@ -68,7 +70,7 @@ pub fn compute_agx3_occupancy(
             break;
         }
     }
-    let spill_cliff = spilled_bytes > 0 || temp_registers > 126;
+    let spill_cliff = spilled_bytes > 0;
 
     Agx3Occupancy {
         gpu_cores,
@@ -96,7 +98,7 @@ mod tests {
     use crate::shader::occupancy::compute_agx3_occupancy;
 
     #[test]
-    fn agx3_occupancy_cliffs_match_hardware_model() {
+    fn occupancy_cliffs_match_hardware_model() {
         let occ57 = compute_agx3_occupancy(57, 0, 0, 128, None, Some(40));
         assert_eq!(occ57.gpr_blocks, 8);
         assert_eq!(occ57.resident_tgs_per_core, 6);
@@ -118,8 +120,9 @@ mod tests {
         assert_eq!(occ68.gprs_to_cut_for_gain, Some(4));
         assert!((occ68.next_tier_occupancy_pct.expect("next tier") - 25.0).abs() < 1e-6);
 
-        let occ129 = compute_agx3_occupancy(129, 0, 0, 128, None, Some(40));
-        assert!(occ129.spill_cliff);
+        // An M1 kernel can use 128 registers without spilling.
+        assert!(!compute_agx3_occupancy(128, 0, 0, 128, None, Some(8)).spill_cliff);
+        assert!(compute_agx3_occupancy(128, 16, 0, 128, None, Some(8)).spill_cliff);
 
         let occ_small_grid = compute_agx3_occupancy(57, 0, 0, 128, Some(40), Some(40));
         assert!((occ_small_grid.effective_occupancy_pct.expect("effective") - (4.0 / 96.0 * 100.0)).abs() < 1e-6);

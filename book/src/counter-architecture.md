@@ -30,26 +30,33 @@ Customer macOS builds hide proprietary hardware counter names behind SHA-256 ide
 - **Why `xctrace` GPU Counters emits only `"RT Unit Active"`**: Legacy Instruments plugins (`GPUCounters.instrdst` + CLIPS rules in `binding-rules.clp` binding `gpu-aps-stream` / `gpu-counter-value`) fail to expand the modern AGX3/HAL300 obfuscated raw counter graph into compute counters and surface only the `"RT Unit Active"` schema entry.
 - **Why `metalperftrace` produces no headless compute counters**: `MetalMetrics` contains 41 ObjC methods exclusively attached to `CAMetalLayer` drawable/frame presentation (`MTLMetricsService_Impl`, `MTLMetricsPerFrameMetrics_Impl`), so headless compute command queues emit zero metrics there.
 
-## Verified M5 (`17.4+` / `AGXPSLimiters.inl`) physical constants & static compiler reflection
+## Occupancy limits and static compiler reflection
 
-IDA Pro disassembly of `GTShaderProfiler` (`sub_271A68` / `AGXPSLimiters.inl`) and static compiler metadata probes on `AGXMetalG17X` / `xcrun metal-tt` (`applegpu_g17s`) establish the exact AGX3 physical occupancy & static reflection model used by `metal-perf shader`:
+M1 gives each SIMD group a fixed share of the register file. M3, M4, A18 Pro, M5 and M6 allocate registers while a kernel runs, so the M1 limits do not apply to them. Resident SIMD groups per core, measured with one probe kernel at three sizes:
 
-| Metric / field | Verified M5 value / slot | Source |
+| Registers | M1 | M3 Max | M4 | A18 Pro | M5 Pro | M6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 56 on M1, 57 elsewhere | 28 | 38 | 36 | 31 | 58 | 43 |
+| 64 on M1, 65 elsewhere | 26 | 32 | 32 | 28 | 48 | 45 |
+| 120, or 96 with spills | 12 | 26 | 26 | 26 | 16 | 26 |
+
+Threadgroups had 128 threads. On M3 Max, M4 and A18 Pro the compiler stops at 96 registers for the largest kernel and spills 272 bytes, so their last row is not the same workload. The M6 counts vary more between sizes than the others. Kernels with a threadgroup barrier keep only whole threadgroups resident, so M1 rounds down to them. M2 was not measured.
+
+| Metric / field | Value / slot | Source |
 | --- | --- | --- |
-| Max resident SIMD groups / core | `96` (`3,072` threads/core at SIMD width `32`) | `AGXPSLimiters.inl` (`sub_271A68`) |
-| Register file / core | `208 KiB` (`104` 8-GPR pair-blocks, allocated in SG pairs) | `AGXPSLimiters.inl` (`sub_271A68`) |
-| Max threadgroup memory / core & per-TG | `32,768 B` (`16 B` allocation granularity) | `AGXPSLimiters.inl` & `maxThreadgroupMemoryLength` |
-| Compute issue slots & NAX partitions / core | `16` issue slots/cycle, `4` NAX partitions/core, `16 B` stack L1 beats | `AGXPSLimiters.inl` (`sub_271A68`) |
+| Max resident SIMD groups / core | `96` on M1 | Residency measurement |
+| Register file / core | `208 KiB` on M1 (`104` blocks of 8 registers for a pair of SIMD groups) | Residency measurement |
+| Max threadgroup memory per threadgroup | `32,768 B` (`16 B` allocation granularity) | `maxThreadgroupMemoryLength` |
 | In-process Metal compiler statistics | `MTLPipelineOption` `(1 << 18) \| 3` (`0x40003`) populates 27 stats in `15–95 ms` | `-[AGXG17XFamilyComputePipeline ...]` probe |
-| Offline `__GPU_METADATA,__compute` FlatBuffer | Vtable slots `0` (temp GPR), `1` (uGPR), `14` (spill bytes), `28` (TG mem), `31` (invariant spill), `56`/`57` (NAX scratch), `76` (const temp GPR) | `xcrun metal-tt -arch <arch>` Mach-O probe |
+| Offline `__GPU_METADATA,__compute` FlatBuffer | Vtable slots `0` (temp GPR), `1` (uGPR), `14` (spill bytes), `28` (TG mem), `31` (invariant spill), `56`/`57` (NAX scratch), `26`, else `2` (const temp GPR) | `xcrun metal-tt -arch <arch>` Mach-O probe |
 
 ## Sudoless `AppleSMC` & `libIOReport.dylib` telemetry
 
 Without root or special entitlements, `metal-perf telemetry` reads:
 
 - **Direct `AppleSMC` (`IOServiceOpen` type 0, selector `2`, 80-byte `KeyData_t`)**:
-  - Temperatures (°C): `TVDG` (GPU die max; sensor index varies, so `TVDG` is canonical), `TVMR`/`TVMX` (DRAM thermal max — note `Tm*` keys report `MCPU0`/`MCPU1` cores on M5 Max `T6050`, never DRAM), `TVDc` (CPU cluster), `TVDA` (ANE).
-  - Fan RPM & board power (W): `F0Ac`/`F1Ac`, `PHPS` (SoC package total), `PSTR` (system total), `PDTR` (DC-in), `PPSC` (CPU subsystem), `PPMC` (memory controller), `PC0C`/`PO0R` (PCore/SoC).
+  - Temperatures (°C): `TVDG` (GPU die max; sensor index varies, so `TVDG` is canonical), `TVMR`/`TVMX` (DRAM thermal max — note `Tm*` keys report `MCPU0`/`MCPU1` cores on M5 Max `T6050`, never DRAM), `TRDX` (DRAM on chips without those two), `TVDc` (CPU cluster), `TVDA` (ANE), `TVD0` (hottest die sensor, also on A18 Pro and M1).
+  - Fan RPM & board power (W): `F0Ac`/`F1Ac`, `PHPS` (SoC package total; `PPSM` where it is absent or zero), `PSTR` (system total), `PDTR` (DC-in), `PPSC` (P cores), `PPMC` (M cores).
 - **`/usr/lib/libIOReport.dylib`** (`IOReportHub`):
   - `"PMP0"` (`Histogram` buckets): `"DCS BW"` (`AMCC RD/WR/RD+WR`, `'  32GB/s'..'1024GB/s'` where bin 0 is the `[0..32]` idle bin and non-idle bins use bucket midpoint `upper - 16 GB/s`), `"AFR BW"`, and `"AGX Mem Latency"` (`'64Cyc'..'4096Cyc'`).
   - `"GPU Stats"` (`GPUPH`, State format, error sentinel `0x8000000000000000`): P-state residencies in ~24 MHz ticks across `OFF`, `P1..P13`, mapped via IOKit `pmgr` `"voltage-states9"` (`index 0 = 0 Hz` OFF; `P1..P13 = 338..1,620 MHz`, distinct from `"voltage-states31"` where `index 0 = 338 MHz`). Also tracks `GPU_CLTM`, `PWRCTRL`, `PMU_RC`, and `GPU_PPM` throttling states.

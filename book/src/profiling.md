@@ -6,11 +6,12 @@ Use uninstrumented timing to establish the cost, then a bounded capture to locat
 
 | Question | Instrument | Output / scope |
 | --- | --- | --- |
-| How fast can this hardware stream? | `metal-perf bandwidth` | Empirical memory-bandwidth roofline |
-| What registers, spills, and occupancy does this kernel compile to? | `metal-perf shader` | Static `<100 ms` M5 AGX3 cliff & FlatBuffer metadata (`0x40003` or `metal-tt`) |
+| What limits this kernel on this chip, and how close is it? | `metal-perf roofline` | Measured FP32, FP16 and memory ceilings of the shader cores, without Neural Accelerators |
+| How fast can this hardware stream? | `metal-perf bandwidth` | Memory bandwidth per grid size |
+| What registers and spills does this kernel compile to? | `metal-perf shader` | Static compiler statistics; occupancy tiers only for M1-generation GPUs |
 | Is the GPU cool and idle before benchmarking? | `metal-perf telemetry status`, `telemetry run` | Unprivileged `AppleSMC` + `IOReport` `PMP0` & `GPU Stats` deltas |
-| Which shaders account for recorded time? | `metal-perf capture`, `profile`, `shaders` | Shader timeline attribution and AGX3 occupancy tiers |
-| What resource pressure accompanies the cost? | `metal-perf counters` | Counter samples, OMU causes, aliasing guard, and heatmap top-100 hotspots |
+| Which shaders account for recorded time? | `metal-perf capture`, `profile`, `shaders` | Shader timeline attribution, registers and spills |
+| What resource pressure accompanies the cost? | `metal-perf counters` | Counter samples, OMU causes and an aliasing guard; `profile --heatmaps N` saves hotspots separately |
 | Where does generated code come from? | `extract`, `lines`, `inlines` | Compiled bytes and debug attribution |
 | What does an MPP call request? | `metal-perf air` | AIR functions and intrinsic calls |
 | Does the CPU leave gaps? | Metal System Trace plus application feedback | System/process timeline, with observer overhead |

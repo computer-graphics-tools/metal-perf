@@ -20,8 +20,8 @@ use crate::{
     },
 };
 
-/// Channel groups that [`TelemetryDelta`] decodes. A chip has either `PMP0` or `PMP`.
-pub const GROUPS: [&str; 5] = ["Energy Model", "GPU Stats", "CPU Stats", "PMP0", "PMP"];
+/// Channel groups that [`TelemetryDelta`] decodes. A chip has either `PMP0` or `PMP`, and M1 counts DRAM bytes in `AMC Stats`.
+pub const GROUPS: [&str; 6] = ["Energy Model", "GPU Stats", "CPU Stats", "PMP0", "PMP", "AMC Stats"];
 const GPU_ENERGY: &str = "GPU Energy";
 const GPU_STATES: [&str; 6] = ["GPUPH", "AFRSTATE", "PWRCTRL", "GPU_CLTM", "PMU_RC", "GPU_PPM"];
 
@@ -77,6 +77,9 @@ impl TelemetryDelta {
             ("PMP0" | "PMP", "AFR BW") => name == "AMCC RD+WR",
             ("PMP0" | "PMP", "AGX") => name == "Mem Latency",
             ("PMP0" | "PMP", "Energy") => true,
+            ("AMC Stats", "Perf Counters") => {
+                matches!(name, "DCS RD" | "DCS WR") || NeuralEngine::is_byte_counter(name)
+            },
             _ => CpuCluster::is_source(group, subgroup),
         }
     }
@@ -85,7 +88,7 @@ impl TelemetryDelta {
         channels: &[Channel],
         clocks: &ClockTables,
         elapsed: Duration,
-        smc: SmcSnapshot,
+        mut smc: SmcSnapshot,
         memory: Option<Memory>,
     ) -> Result<Self, Error> {
         let gpu = |name| states(channels, None, name);
@@ -95,6 +98,11 @@ impl TelemetryDelta {
         let (_, afr_freq_mhz) = summarize_p_states(&to_p_states(gpu("AFRSTATE"), &clocks.fabric));
         let gpu_energy_mj = channels.iter().filter(|channel| channel.name == GPU_ENERGY).find_map(energy_mj);
         let (dram_total_gbs, dram_peak_bucket_gbs) = bandwidth("DCS BW", "AMCC RD+WR");
+        let dram_read_gbs = bandwidth("DCS BW", "AMCC RD").0.or_else(|| counted_gbs(channels, "DCS RD", elapsed));
+        let dram_write_gbs = bandwidth("DCS BW", "AMCC WR").0.or_else(|| counted_gbs(channels, "DCS WR", elapsed));
+        let cpu = CpuCluster::from_channels(channels, clocks);
+        // A18 Pro has no middle cluster but still reports the key, with nearly the power of the whole chip.
+        smc.mcpu_power_w = smc.mcpu_power_w.filter(|_| cpu.iter().any(|cluster| cluster.name.starts_with('M')));
         Ok(Self {
             duration_ms: elapsed.as_secs_f64() * 1e3,
             thermal_state: ThermalState::read(),
@@ -108,16 +116,16 @@ impl TelemetryDelta {
             cltm_throttled: summarize_cltm(gpu("GPU_CLTM")),
             pmu_throttle_reason: summarize_pmu_throttle(gpu("PMU_RC")),
             ppm_budget_pct: summarize_ppm_budget(gpu("GPU_PPM")),
-            dram_read_gbs: bandwidth("DCS BW", "AMCC RD").0,
-            dram_write_gbs: bandwidth("DCS BW", "AMCC WR").0,
-            dram_total_gbs,
+            dram_read_gbs,
+            dram_write_gbs,
+            dram_total_gbs: dram_total_gbs.or_else(|| Some(dram_read_gbs? + dram_write_gbs?)),
             dram_peak_bucket_gbs,
             fabric_total_gbs: bandwidth("AFR BW", "AMCC RD+WR").0,
             agx_mem_latency_cycles: summarize_mem_latency(states(channels, Some("AGX"), "Mem Latency")),
             smc,
             p_states,
-            cpu: CpuCluster::from_channels(channels, clocks),
-            neural_engine: NeuralEngine::from_channels(channels),
+            cpu,
+            neural_engine: NeuralEngine::from_channels(channels, elapsed),
             memory,
         })
     }
@@ -147,7 +155,7 @@ impl TelemetryDelta {
     }
 
     /// Whether a benchmark may start: no thermal pressure, an idle GPU and, with a limit, a known and low enough
-    /// GPU temperature.
+    /// GPU temperature. Chips without a GPU sensor use the hottest sensor on the chip.
     pub fn is_ready(
         &self,
         max_gpu_temp: Option<f64>,
@@ -178,7 +186,7 @@ impl TelemetryDelta {
             reasons.push("cltm_throttled".to_owned());
         }
         if let Some(cap) = max_gpu_temp {
-            match self.smc.gpu_temp_c {
+            match self.smc.gpu_or_die_temp_c() {
                 Some(temp) if temp <= cap => {},
                 Some(temp) => reasons.push(format!("gpu_temp={temp:.1}C > {cap:.1}C")),
                 None => reasons.push("gpu_temp=unavailable".to_owned()),
@@ -226,6 +234,19 @@ fn states<'a>(
         .map_or(&[], Channel::states)
 }
 
+/// Mean bandwidth from a channel that counts bytes.
+pub fn counted_gbs(
+    channels: &[Channel],
+    name: &str,
+    elapsed: Duration,
+) -> Option<f64> {
+    let channel = channels.iter().find(|channel| channel.name == name && channel.unit == "B")?;
+    let ChannelValue::Integer(bytes) = channel.value else {
+        return None;
+    };
+    Some(bytes as f64 / elapsed.as_secs_f64().max(1e-6) / 1e9)
+}
+
 fn energy_mj(channel: &Channel) -> Option<f64> {
     let ChannelValue::Integer(raw) = channel.value else {
         return None;
@@ -242,8 +263,10 @@ fn energy_mj(channel: &Channel) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use crate::telemetry::{
-        delta::{IoAcceleratorStats, TelemetryDelta, energy_mj},
+        delta::{IoAcceleratorStats, TelemetryDelta, counted_gbs, energy_mj},
         ioreport::{Channel, ChannelValue},
         residency::PStateSample,
         smc::SmcSnapshot,
@@ -265,6 +288,21 @@ mod tests {
         assert_eq!(energy(25, "mJ"), Some(25.0));
         assert_eq!(energy(2, "J"), Some(2000.0));
         assert_eq!(energy(2, "furlong"), None);
+    }
+
+    #[test]
+    fn averages_byte_counters_over_the_window() {
+        let counter = |unit: &str| Channel {
+            group: "AMC Stats".to_owned(),
+            subgroup: "Perf Counters".to_owned(),
+            name: "DCS RD".to_owned(),
+            unit: unit.to_owned(),
+            value: ChannelValue::Integer(6_000_000_000),
+        };
+        let window = Duration::from_millis(500);
+        assert_eq!(counted_gbs(&[counter("B")], "DCS RD", window), Some(12.0));
+        assert_eq!(counted_gbs(&[counter("events")], "DCS RD", window), None);
+        assert_eq!(counted_gbs(&[], "DCS RD", window), None);
     }
 
     #[test]
@@ -328,6 +366,16 @@ mod tests {
         };
         assert!(no_sensor.is_ready(None));
         assert!(!no_sensor.is_ready(Some(72.0)));
+
+        let die_sensor_only = TelemetryDelta {
+            smc: SmcSnapshot {
+                die_temp_c: Some(67.2),
+                ..SmcSnapshot::default()
+            },
+            ..promotion_idle.clone()
+        };
+        assert!(die_sensor_only.is_ready(Some(72.0)));
+        assert!(!die_sensor_only.is_ready(Some(62.0)));
 
         let heavy_compositing_or_video = TelemetryDelta {
             gpu_active_pct: Some(75.0),

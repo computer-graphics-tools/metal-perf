@@ -66,8 +66,9 @@ impl Sampler {
         self.finish(&window)
     }
 
+    /// From [`SmcSnapshot::gpu_or_die_temp_c`](crate::telemetry::SmcSnapshot::gpu_or_die_temp_c).
     pub fn gpu_temp_c(&mut self) -> Option<f64> {
-        self.sensors.as_mut()?.sample().gpu_temp_c
+        self.sensors.as_mut()?.sample().gpu_or_die_temp_c()
     }
 
     /// Samples until [`TelemetryDelta::is_ready`], or fails after `timeout` with the reasons.

@@ -3,7 +3,7 @@ use std::num::NonZeroUsize;
 use clap::Args;
 
 use crate::{
-    bandwidth::measure,
+    bandwidth::{GRID_SIZES, measure},
     cli::{Error, output::print_json},
 };
 
@@ -13,9 +13,9 @@ pub struct BandwidthArgs {
     #[arg(long, default_value_t = 2.0)]
     gib: f64,
     /// Grid sizes in threads; the kernels use grid-stride loops
-    #[arg(long, value_delimiter = ',', default_values_t = [16384, 65536, 262144, 1048576])]
+    #[arg(long, value_delimiter = ',', default_values_t = GRID_SIZES)]
     threads: Vec<usize>,
-    /// Timed runs per configuration; the fastest one is reported
+    /// Smallest number of timed runs per configuration; the fastest one is reported
     #[arg(long, default_value = "6")]
     repeats: NonZeroUsize,
     /// Emit structured JSON

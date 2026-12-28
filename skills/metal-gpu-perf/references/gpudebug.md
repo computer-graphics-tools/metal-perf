@@ -5,7 +5,7 @@ macOS 27.2.1 (26B131), December 2026.
 
 ## What `metal-perf profile` does
 
-1. It opens a session with `gpudebug -q --timeout 0 -t X.gputrace -c list` and waits until
+1. It opens a session with `gpudebug -q --timeout 3600 -t X.gputrace -c list` and waits until
    `gpudebug -l` lists it as `ready`.
 2. It runs `profile run --embed --gpu-state high --exec serial` and closes that session. Serial
    execution isolates every dispatch, and the high performance state pins clocks. This takes
@@ -15,7 +15,7 @@ macOS 27.2.1 (26B131), December 2026.
    profile shows only the memory counter groups** (bandwidth, MMU, last-level cache, L2, texture:
    10 groups); only a session that loads the embedded profile shows all of them (about 33: also
    occupancy and its influences, instruction throughput, ALU, F16/F32/integer, Neural Accelerator,
-   L1, shader launch, plus per-dispatch `heatmap/compute` top-100 hotspots). `profile load` in the
+   L1 and shader launch). `profile load` in the
    session that ran the profile answers `"already loaded"` and does not help. Batched `-c` / stdin
    `list` and `info` queries run 16–24× faster per node; the performance tree fills in asynchronously,
    so it polls until `performance/commands` lists `disp0`.
@@ -29,16 +29,17 @@ macOS 27.2.1 (26B131), December 2026.
    | `timeline_encoders.json` | encoder name, begin, end, duration | encoder time, continuous from 0 |
    | `timeline_shaders.json` | shaders on the timeline | |
    | `shaders.json` | shaders sorted by cost, with producer-reported invocation counts | |
-   | `dispatch_counters.json` | per-dispatch `compute_kernel` counters from `performance/commands/dispN/counters/compute_kernel` for the `--top` costliest dispatches (`metal-perf counters --dispatches`) | per-dispatch (relative only for scaled GEMM instruction counts) |
+   | `encoder_shaders.json` | shaders of each encoder | |
+   | `dispatch_counters.json` | per-dispatch `compute_kernel` counters from `performance/commands/dispN/counters/compute_kernel` for the `--max-dispatches` costliest dispatches (`metal-perf counters --dispatches`) | per-dispatch (relative only for scaled GEMM instruction counts) |
    | `shader__compN.json` | `{name, intervals: [{begin_ns, end_ns}]}` | separate, with gaps between command buffers |
-   | `heatmap_<group>_top100.json` / `counters` `heatmap_top100` | Fetches `heatmap/compute/<type>` top-100 hotspot instructions/PCs from `dispN` when exposed |
-| `compiler_statistics.json` | Batched `info compN --all` for the `--top` costliest shaders plus AGX3 occupancy tiers (also available pre-trace via `metal-perf shader`) | |
+   | `heatmaps.json` | only with `--heatmaps N`: cost and divergence hotspots of the N costliest dispatches; `counters` does not read it | |
+   | `compiler_statistics.json` | `info compN --all` for the `--top` costliest shaders | |
    | `counters/<group>__<counter>.json` | `{name, unit, average, samples: [{t, v}]}`, about every 20 µs | encoder time |
 
 5. It closes a session it created, unless `--keep-open` is given.
 
-`metal-perf shaders` splits the shader intervals into encoders at the N−1 largest gaps. N is the
-number of encoders. `metal-perf counters` shifts each encoder's intervals by
+`metal-perf shaders` assigns shader intervals to encoders by the encoder time windows. For a
+profile directory without `encoder_shaders.json`, it splits them at the N−1 largest gaps for N encoders. `metal-perf counters` shifts each encoder's intervals by
 `encoder.begin − first interval begin` so they line up with the counter samples.
 
 The CLI reports merged shader timeline intervals: `merged intervals` in the encoder summary,
@@ -92,7 +93,7 @@ instruction count there looks scaled, so compare it only relatively.
   apart is a heuristic, not a dispatch mapping. A validated one-dispatch copy reports invocation
   count 1 but two intervals separated by 320 ns; both remain after merging. The split cause is unknown.
 - **Short kernels get few counter samples.** At about 20 µs between samples, a 5 µs kernel may get
-  none (the column shows NaN). Treat columns with few samples as unreliable.
+  none (the column shows `n/a`). Treat columns with few samples as unreliable.
 - **A profiling session hides most counters.** See step 3 above. Symptom: `performance/timeline/counters`
   lists 10 groups and `performance/timeline/shaders` is empty (`'shaders' has no info`).
 - **Large traces work.** 15–27 GB traces replay on a 128 GB machine. `profile run` then takes

@@ -33,12 +33,27 @@ Retain runs that violate the policy and mark them invalid with the reason. Do no
 | Interval-average frequency | Duty-cycle weighted mean across `IOReport` `GPU Stats` `GPUPH` (`P1`..`P13`) | Constant clocks throughout a short dispatch |
 | GPU active ratio & throttling | Fraction outside `OFF`/`IDLE`/`DOWN` in `GPUPH`, plus `GPU_CLTM`, `PWRCTRL`, `PMU_RC`, `GPU_PPM` | ALU/MXU utilization or occupancy |
 | DRAM / AMCC & AGX bandwidth | `IOReport` `PMP0` histograms (`DCS BW` `'32GB/s'..'1024GB/s'` excluding idle bin `0`, `AFR BW`, `AGX Mem Latency` `'64Cyc'..'4096Cyc'`) | Per-dispatch cache hit rate |
-| Modeled GPU power & SMC board sensors | `IOReport` `"Energy Model"` `"GPU Energy"` (`nJ` delta -> W) plus `AppleSMC` `TVDG` (GPU max °C), `TVMR`/`TVMX` (DRAM max °C — not `Tm*`, which is `MCPU0/1`), `F0Ac`/`F1Ac` fan RPM, and `PHPS`/`PSTR`/`PPSC`/`PPMC` watts | Unprivileged cluster energy rails (`DRAM0`, `MCPU*`, `ANE0` return `0` / `n/a`) |
+| Modeled GPU power & SMC board sensors | `IOReport` `"Energy Model"` `"GPU Energy"` (`nJ` delta -> W) plus `AppleSMC` temperatures of GPU, DRAM, CPU, Neural Engine and the hottest die sensor, fan RPM, and system, DC-in, SoC and CPU watts | Unprivileged cluster energy rails (`DRAM0`, `MCPU*`, `ANE0` return `0` / `n/a`) |
 | CPU clusters and cores | `IOReport` `CPU Stats` active residency and clocks (`voltage-states5/22/23-sram` in kHz on M5), `PMP0` `Energy` power histograms with 2 W buckets | Power of one core |
 | Neural Engine | Powered share of the window and its DRAM traffic from `PMP0` `DCS BW` `ANE*` histograms, which advance only while it is powered | Its energy, utilization or which model ran |
 | Temperature average | `AppleSMC` die sensors at a moment or delta interval | Absence of micro-throttling within an interval |
 
-`metal-perf telemetry status [--sample-ms 250] [--wait-cool] [--max-gpu-temp 58] [--json]` verifies `thermalState == Nominal`, `IOAccelerator` `Device Utilization % <= 25`, `GPUPH` active residency `<= 25%`, `GPU_CLTM` non-throttled, and `AppleSMC` `TVDG` below threshold before A/B benchmarking without root or private entitlements. `metal-perf telemetry run [--json] -- <cmd...>` brackets any benchmark command with `AppleSMC` + `IOReportCreateSamplesDelta` (`PMP0`, `GPU Stats`, `"GPU Energy"`) and propagates child exit status; see [Counter architecture internals](counter-architecture.md).
+`metal-perf telemetry status [--sample-ms 250] [--wait-cool] [--max-gpu-temp 58] [--json]` verifies `thermalState == Nominal`, `IOAccelerator` `Device Utilization % <= 25`, `GPUPH` active residency `<= 25%`, `GPU_CLTM` non-throttled before A/B benchmarking without root or private entitlements. Only with `--max-gpu-temp` does it also check the GPU temperature, or the hottest die sensor on chips without a GPU sensor. `metal-perf telemetry run [--json] -- <cmd...>` brackets any benchmark command with `AppleSMC` + `IOReportCreateSamplesDelta` (`PMP0`, `GPU Stats`, `"GPU Energy"`) and exits with 1 if the command fails; see [Counter architecture internals](counter-architecture.md).
+
+### What each chip reports
+
+Checked on one Mac of each kind, macOS 27, December 2026. A missing value is `null` in JSON and `n/a` in text.
+
+| Chip | Not reported |
+| --- | --- |
+| M1 | GPU, CPU, Neural Engine and DRAM temperatures; memory latency; peak bandwidth; Neural Engine powered share; fabric bandwidth and clock |
+| M3 Max | GPU, CPU and Neural Engine temperatures |
+| M4 | GPU, CPU and Neural Engine temperatures; Neural Engine powered share; fabric bandwidth and clock |
+| A18 Pro | GPU, CPU and Neural Engine temperatures; fabric bandwidth and clock |
+| M6 | Fabric bandwidth and clock |
+| M5 Pro, M5 Max | None of the above |
+
+CPU power by core type also differs: the machine-wide P-core and M-core readings appear only on some chips. M1 reports its DRAM traffic as byte counters, so it has an average but no peak. M2 was not checked.
 
 Collect optional telemetry outside acceptance timing unless its observer effect has been characterized. Per-second system telemetry cannot attribute a microsecond shader bottleneck; see [Counter architecture internals](counter-architecture.md).
 

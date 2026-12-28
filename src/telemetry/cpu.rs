@@ -42,7 +42,7 @@ impl CpuCluster {
     ) -> Vec<Self> {
         let named = |subgroup: &'static str| channels.iter().filter(move |channel| channel.subgroup == subgroup);
         let mut clusters: Vec<Self> = named(CLUSTER_STATES)
-            .filter(|channel| channel.name.contains("CPU"))
+            .filter(|channel| is_cluster(&channel.name))
             .map(|channel| {
                 let (active_pct, mhz) = summarize_states(channel, clocks);
                 // The power histograms call the PCPU cluster PACC and MCPU0 MACC0.
@@ -75,6 +75,11 @@ impl CpuCluster {
         }
         clusters
     }
+}
+
+/// `PCPU` up to M5 and `PACC0` on M6, but not the power-manager channels `PCPM` and `PACC0_CPM`.
+fn is_cluster(name: &str) -> bool {
+    !name.contains("CPM") && (name.contains("CPU") || name.contains("ACC"))
 }
 
 /// Active share and mean active clock from states named `DOWN`, `IDLE`, then `V0P19` (slowest) to `V19P0`.
@@ -147,5 +152,22 @@ mod tests {
         assert_eq!((clusters[1].active_pct, clusters[1].mhz), (Some(50.0), Some(2000.0)));
         assert_eq!(clusters[1].power_w, Some(2.0));
         assert_eq!(clusters[1].cores.len(), 1);
+    }
+
+    #[test]
+    fn reads_clusters_named_after_their_complex() {
+        let busy = [("IDLE", 50), ("V0P1", 25), ("V1P0", 25)];
+        let channels = [
+            channel("CPU Complex Performance States", "PACC0", &busy),
+            channel("CPU Complex Performance States", "PACC0_CPM", &busy),
+            channel("CPU Complex Performance States", "PACC0_CPM_IDLE", &busy),
+            channel("CPU Core Performance States", "PACC0_PCPU0", &busy),
+            channel("CPU Core Performance States", "PACC0_MCPU2", &busy),
+        ];
+        let clocks = ClockTables::with_cpu(vec![('P', vec![1000.0, 3000.0])]);
+        let clusters = CpuCluster::from_channels(&channels, &clocks);
+        assert_eq!(clusters.len(), 1);
+        assert_eq!((clusters[0].active_pct, clusters[0].mhz), (Some(50.0), Some(2000.0)));
+        assert_eq!(clusters[0].cores.len(), 2);
     }
 }
