@@ -18,7 +18,7 @@ The following table shows which tool answers each question.
 
 | Question | Instrument | What you get |
 | --- | --- | --- |
-| What limits this kernel on this chip, and how close is it? | `metal-perf roofline` | Measured FP32, FP16, and memory ceilings of the shader cores, without Neural Accelerators |
+| What limits this kernel on this chip, and how close is it? | `metal-perf roofline` | Measured FP32, FP16, memory and matrix-unit ceilings |
 | How fast can this hardware stream? | `metal-perf bandwidth` | Memory bandwidth per grid size |
 | What registers and spills does this kernel compile to? | `metal-perf shader` | Static compiler statistics; occupancy tiers only for M1-generation GPUs |
 | Is the GPU cool and idle before benchmarking? | `metal-perf telemetry status`, `telemetry run` | `AppleSMC` readings and `IOReport` `PMP0` and `GPU Stats` changes, without root |
