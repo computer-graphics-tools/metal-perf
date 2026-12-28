@@ -83,7 +83,9 @@ fn print_report(report: &ShaderReport) {
     );
     println!(
         "threadgroup_memory: {} B, max_threads_per_tg: {}, simd_width: {}",
-        stats.threadgroup_memory_bytes, stats.max_threads_per_tg, stats.simd_width
+        stats.threadgroup_memory_bytes,
+        or_unavailable(stats.max_threads_per_tg),
+        or_unavailable(stats.simd_width)
     );
     let scratch = stats.nax_scratch_bytes.map(|[first, second]| format!("[{first}, {second}]"));
     println!(
