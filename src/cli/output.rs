@@ -51,3 +51,28 @@ pub fn print_json(
     println!("{}", serde_json::to_string_pretty(&Envelope::new(command, result))?);
     Ok(())
 }
+
+/// `value` with about `digits` significant digits, but never without its whole part.
+pub fn significant(
+    value: f64,
+    digits: usize,
+) -> String {
+    let whole = if value == 0.0 {
+        1
+    } else {
+        value.abs().log10().floor() as isize + 1
+    };
+    let decimals = digits.saturating_add_signed(-whole);
+    format!("{value:.decimals$}")
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::cli::output::significant;
+
+    #[test]
+    fn keeps_significant_digits() {
+        let texts = [0.0123, 1.689, 31.71, 593.2, 16040.0, 0.0].map(|value| significant(value, 3));
+        assert_eq!(texts, ["0.0123", "1.69", "31.7", "593", "16040", "0.00"]);
+    }
+}

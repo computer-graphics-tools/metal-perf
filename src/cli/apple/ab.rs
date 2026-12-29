@@ -9,9 +9,10 @@ use crate::{
     },
     cli::{
         apple::{
-            Error,
+            Error, ab_chart,
             output::{number, progress},
         },
+        canvas::Canvas,
         output::print_json,
     },
 };
@@ -201,6 +202,8 @@ fn show(
 ) -> Result<Option<Verdict>, Error> {
     if json {
         print_json(command, summary)?;
+    } else if Canvas::fits_output() {
+        ab_chart::draw(summary).print();
     } else {
         print_summary(summary);
     }

@@ -34,6 +34,22 @@ The roofline shows which limit applies to a kernel. Count the FLOP that it does 
 
 ![The measured roofline of M5 Max. Below 27 FLOP per byte for FP32, or 53 for FP16, memory bandwidth of about 600 GB/s limits a kernel. Above that, compute limits it at 16.0 or 31.7 TFLOPS.](images/roofline.svg)
 
+The following table lists the ceilings that the command measured on other chips. They cover the shader cores, not the matrix units. The *ridge* is the FLOP per byte where the two limits meet.
+
+| Chip | GPU cores | FP32 TFLOPS | FP16 TFLOPS | Read GB/s | Ridge FP32 | Ridge FP16 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A18 Pro | 5 | 1.87 | 1.87 | 52 | 36 | 36 |
+| M1 | 8 | 2.58 | 2.58 | 60 | 43 | 43 |
+| M2 Max | 38 | 12.86 | 12.81 | 366 | 35 | 35 |
+| M3 Max | 40 | 13.77 | 13.82 | 404 | 34 | 34 |
+| M4 | 10 | 3.99 | 4.00 | 105 | 38 | 38 |
+| M5 Pro | 20 | 8.06 | 16.04 | 298 | 27 | 54 |
+| M5 Max | 40 | 16.04 | 31.71 | 593 | 27 | 53 |
+| M6 | 12 | 5.23 | 10.42 | 146 | 36 | 71 |
+| GeForce RTX 4090 | 128 | 86.4 | 84.6 | 980 | 88 | 86 |
+
+The A18 Pro, M1, M5 Pro, and M6 were measured with an earlier version of the test, so their arithmetic rates may be slightly low.
+
 Before a new investigation, find the installed tools and read their manuals:
 
 ```sh

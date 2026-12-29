@@ -10,7 +10,7 @@ keywords = ["metal", "gpu", "profiling", "vulkan", "performance"]
 categories = ["command-line-utilities", "development-tools::profiling"]
 repository = "https://github.com/computer-graphics-tools/metal-perf"
 
-exclude = [".DS_Store", "/.github", "/book", "/skills"]
+exclude = [".DS_Store", "/.github", "/assets", "/book", "/skills"]
 
 [package.metadata.docs.rs]
 targets = ["aarch64-apple-darwin"]

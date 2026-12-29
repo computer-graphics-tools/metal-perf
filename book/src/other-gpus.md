@@ -4,7 +4,7 @@ Find out which hardware counters, sensors, and Neural Accelerator readings a GeF
 
 ## Overview
 
-Outside macOS, `metal-perf` lists counters with `counters list`, reads them with `counters run` and `counters kernel`, and reads sensors with `telemetry status`. The lists are part of the program. The readings come from interfaces that need no root access:
+Outside macOS, `metal-perf` lists counters with `counters list`, reads them with `counters run` and `counters kernel`, reads sensors with `telemetry status`, and shows what the driver made of a kernel with `shader`. The lists are part of the program. The readings come from interfaces that need no root access:
 
 | Device | Counters | Sensors |
 | --- | --- | --- |
@@ -13,6 +13,14 @@ Outside macOS, `metal-perf` lists counters with `counters list`, reads them with
 | PowerVR DXT phone, checked on a Pixel 10 Pro XL | Perfetto | Perfetto and the thermal service |
 
 `counters run` covers everything the GPU does, not just your command. Close other programs that draw or compute.
+
+## Set up CUPTI
+
+NVIDIA's counters come from CUPTI, a part of the [CUDA toolkit](https://developer.nvidia.com/cuda-downloads). Install the toolkit and open a new terminal, so that `CUDA_PATH` is set. `metal-perf` then finds CUPTI below `CUDA_PATH`. If yours is somewhere else, pass its folder with `--cupti`.
+
+By default, only administrators can read performance counters on Windows. To allow every account, open the NVIDIA Control Panel, choose Desktop > Enable Developer Settings, then Developer > Manage GPU Performance Counters, and allow access for all users. Without that permission, the command stops with `CUPTI_ERROR_INSUFFICIENT_PRIVILEGES`.
+
+In the Windows Subsystem for Linux, install the toolkit for Linux. The Windows setting applies there too. `counters run` and `telemetry status` work, but `counters kernel`, `shader`, and `roofline` need NVIDIA's Vulkan driver, which isn't available there. Run those three on Windows.
 
 ## Read counters while a command runs
 
@@ -65,7 +73,20 @@ Every buffer that the kernel binds is new, 64 MiB large (`--buffer-mib`), and fi
 
 Counts use `.sum`, and averages such as `lts__average_t_sector_hit_rate_realtime` use `.ratio`. A kernel that reads 64 KiB in each of 1,024 groups reads 67.1 MB, and `dram__bytes_read.sum` reports 67.1 MB. Counts of work, such as instructions and operations, repeat exactly. Counts of cache misses and small transfers vary between runs.
 
-> **Note:** Windows gives performance counters to administrators only, unless you allow them for all users in the NVIDIA Control Panel. CUPTI comes under the license of the CUDA toolkit. NVIDIA's separately downloaded Nsight Perf SDK has a stricter one, which restricts publishing its readings. `metal-perf` doesn't use that SDK.
+> **Note:** CUPTI comes under the license of the CUDA toolkit. NVIDIA's separately downloaded Nsight Perf SDK has a stricter one, which restricts publishing its readings. `metal-perf` doesn't use that SDK.
+
+## See what the driver compiled
+
+`shader` compiles a SPIR-V kernel without running it and prints what the driver reports. The driver must support `VK_KHR_pipeline_executable_properties`:
+
+```sh
+metal-perf shader my-kernel.spv
+metal-perf shader before.spv after.spv
+```
+
+On NVIDIA GPUs you get the registers, the code size, and the memory that the driver added because values didn't fit into registers. With `nvdisasm` from the CUDA toolkit, the command also counts the instructions of every loop by kind. For the FP32 kernel of `roofline`, it finds one loop of 131 instructions, 128 of them `FFMA`. In your own kernels, look for register copies and byte shuffles in the loop that your source doesn't mention.
+
+If you pass several modules, such as two versions of a kernel, they appear side by side.
 
 ## Adreno counters
 

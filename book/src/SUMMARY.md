@@ -2,6 +2,10 @@
 
 [Apple GPU compute reference](introduction.md)
 
+# Tools
+
+- [Using metal-perf](commands.md)
+
 # Execution
 
 - [M5 hardware](m5-hardware.md)

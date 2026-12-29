@@ -8,8 +8,10 @@ use crate::{
     cli::{
         apple::{
             Error,
+            dashboard::Dashboard,
             output::{number, or_unavailable, print_json_line},
         },
+        canvas::Canvas,
         output::print_json,
     },
 };
@@ -136,10 +138,15 @@ impl WatchArgs {
     fn run(&self) -> Result<(), Error> {
         let _awake = SleepGuard::acquire("metal-perf telemetry watch")?;
         let mut sampler = Sampler::open()?;
+        let mut dashboard = Canvas::fits_output().then(Dashboard::new);
         for _ in 0..self.count.unwrap_or(usize::MAX) {
             let telemetry = sampler.sample(Duration::from_millis(self.interval_ms))?;
             if self.json {
                 print_json_line("telemetry watch", &telemetry)?;
+                continue;
+            }
+            if let Some(dashboard) = &mut dashboard {
+                dashboard.show(&telemetry);
                 continue;
             }
             let clusters: Vec<String> = telemetry

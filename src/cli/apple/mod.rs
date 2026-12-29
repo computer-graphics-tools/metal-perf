@@ -1,10 +1,12 @@
 //! Commands that only macOS on Apple silicon has.
 
 mod ab;
+mod ab_chart;
 mod air;
 mod bandwidth;
 mod binary;
 mod capture;
+mod dashboard;
 mod host;
 mod output;
 mod profile;

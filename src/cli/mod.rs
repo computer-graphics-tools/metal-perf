@@ -4,12 +4,14 @@
 mod accelerator;
 #[cfg(target_os = "macos")]
 mod apple;
+mod canvas;
 #[cfg(not(target_os = "macos"))]
 mod counters;
 mod error;
 mod output;
 mod remote;
 mod roofline;
+mod roofline_report;
 #[cfg(not(target_os = "macos"))]
 mod telemetry;
 #[cfg(not(target_os = "macos"))]

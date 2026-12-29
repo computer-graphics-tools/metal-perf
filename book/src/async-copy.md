@@ -30,6 +30,20 @@ The following table compares the common designs:
 
 Whether copies overlap with compute, use a dedicated engine, or change physical traffic needs separate measurements. Use [profiling](profiling.md) to find where time goes, and [performance comparison](autotuning.md) to time the complete operation.
 
+## Check whether a copy pays off
+
+`metal-perf roofline` measures this for your chip. Each threadgroup sums a 16 KiB block that is already in the cache, once from the device buffer and once through a copy in threadgroup memory. The `staging` lines report the time with the copy divided by the time without it. Below 1, the copy is faster.
+
+The following table shows FP32 data on an M2 Max. Runs vary, so it gives the range over the quiet ones.
+
+| Reads of each value | Time with the copy, relative to direct reads |
+| ---: | --- |
+| 1 | 1.2–1.8 |
+| 4 | 0.55–0.67 |
+| 16 | 0.38–0.55 |
+
+A value that you read once isn't worth copying. From four reads on, the copy saved a third or more of the time on this chip. On an RTX 4090 the same test gained at most about 15%, so measure each chip that you target.
+
 ## Typed copy interface
 
 This section describes the nonpublic AIR interface in compiler `32023.921.6`, build `26A434`.

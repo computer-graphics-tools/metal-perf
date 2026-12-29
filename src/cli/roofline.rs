@@ -3,15 +3,14 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use clap::Args;
-use serde::Serialize;
 
 #[cfg(target_os = "macos")]
 use crate::apple::telemetry::Sampler;
 #[cfg(target_os = "android")]
 use crate::telemetry::slowdowns;
 use crate::{
-    cli::{Error, output::print_json},
-    roofline::{Bound, ChipLimits, KernelLimit, Precision, Work},
+    cli::{Error, output::print_json, roofline_report::RooflineReport},
+    roofline::{ChipLimits, Precision, Work},
 };
 
 #[cfg(target_os = "macos")]
@@ -43,17 +42,6 @@ pub struct RooflineArgs {
     json: bool,
 }
 
-#[derive(Serialize)]
-struct RooflineReport {
-    chip: ChipLimits,
-    kernel: Option<KernelLimit>,
-    /// Share of the limit that the measured time reaches.
-    achieved_pct: Option<f64>,
-    /// Why the ceilings may be too low, such as other work on the GPU. Empty on an idle, cool machine, `None` where the
-    /// system does not tell.
-    disturbances: Option<Vec<String>>,
-}
-
 #[cfg(target_os = "macos")]
 fn disturbances() -> Result<Option<Vec<String>>, Error> {
     Ok(Some(Sampler::open()?.sample(IDLE_CHECK)?.unready_reasons(None)))
@@ -77,14 +65,15 @@ impl RooflineArgs {
         let chip = ChipLimits::measure(self.gib, self.repeats)?;
         #[cfg(target_os = "android")]
         let disturbances = disturbances()?;
+        let precision = if self.fp16 {
+            Precision::Fp16
+        } else {
+            Precision::Fp32
+        };
         let work = self.flops.zip(self.dram_bytes).map(|(flops, dram_bytes)| Work {
             flops,
             dram_bytes,
-            precision: if self.fp16 {
-                Precision::Fp16
-            } else {
-                Precision::Fp32
-            },
+            precision,
         });
         let kernel = work.map(|work| chip.kernel(&work)).transpose()?;
         let report = RooflineReport {
@@ -96,43 +85,7 @@ impl RooflineArgs {
         if self.json {
             return Ok(print_json("roofline", &report)?);
         }
-        let chip = &report.chip;
-        println!("device {}", chip.device);
-        println!("compute:  {:.0} GFLOP/s fp32, {:.0} GFLOP/s fp16", chip.fp32_gflops, chip.fp16_gflops);
-        println!("memory:   {:.1} GB/s read, {:.1} GB/s copy", chip.read_gbs, chip.copy_gbs);
-        for rate in &chip.matrix {
-            println!("matrix:   {:.0} GMAC/s {:?} to {:?}", rate.gmacs, rate.inputs, rate.sums);
-        }
-        for kinds in chip.staging.chunk_by(|a, b| a.values == b.values) {
-            let ratios: Vec<_> =
-                kinds.iter().map(|staging| format!("{:.2} at {}", staging.time_ratio, staging.reads)).collect();
-            println!(
-                "staging:  {:?} data read through a copy in threadgroup memory takes this share of the direct time: {} reads per value",
-                kinds[0].values,
-                ratios.join(", ")
-            );
-        }
-        println!(
-            "balance:  {:.1} FLOP/byte fp32, {:.1} fp16; kernels below it are limited by memory",
-            chip.fp32_gflops / chip.read_gbs,
-            chip.fp16_gflops / chip.read_gbs
-        );
-        if let Some(kernel) = &report.kernel {
-            let bound = match kernel.bound {
-                Bound::Compute => "arithmetic",
-                Bound::Memory => "memory",
-            };
-            println!(
-                "kernel:   {:.2} FLOP/byte, limited by {bound}: at most {:.0} GFLOP/s, at least {:.3} ms",
-                kernel.flops_per_byte, kernel.attainable_gflops, kernel.fastest_ms
-            );
-        }
-        for disturbance in report.disturbances.iter().flatten() {
-            println!("warning:  the ceilings may be too low: {disturbance}");
-        }
-        if let Some(achieved) = report.achieved_pct {
-            println!("achieved: {achieved:.1}% of the limit");
-        }
+        report.print(precision);
         Ok(())
     }
 }
