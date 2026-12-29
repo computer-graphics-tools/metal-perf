@@ -1,6 +1,9 @@
 use std::str::FromStr;
 
-use crate::apple::shader::Error;
+/// A `--const` that is not `<index or name>=<type>:<value>`.
+#[derive(Debug, thiserror::Error)]
+#[error("invalid --const specification `{0}`; expected <index_or_name>=<bool|u32|i32|f32|u16|i16|u8>:<value>")]
+pub struct InvalidConstant(String);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConstantId {
@@ -19,7 +22,7 @@ pub enum ConstantValue {
     U8(u8),
 }
 
-/// A function constant, parsed from `<index or name>=<type>:<value>`.
+/// A function constant of Metal or a specialization constant of SPIR-V, parsed from `<index or name>=<type>:<value>`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConstantSpec {
     pub id: ConstantId,
@@ -27,10 +30,10 @@ pub struct ConstantSpec {
 }
 
 impl FromStr for ConstantSpec {
-    type Err = Error;
+    type Err = InvalidConstant;
 
     fn from_str(spec: &str) -> Result<Self, Self::Err> {
-        let invalid = || Error::InvalidConstant(spec.to_owned());
+        let invalid = || InvalidConstant(spec.to_owned());
         let (id_part, rhs) = spec.split_once('=').ok_or_else(invalid)?;
         if id_part.is_empty() {
             return Err(invalid());
@@ -69,7 +72,7 @@ impl FromStr for ConstantSpec {
 
 #[cfg(test)]
 mod tests {
-    use crate::apple::shader::{ConstantId, ConstantSpec, ConstantValue};
+    use crate::constant::{ConstantId, ConstantSpec, ConstantValue};
 
     #[test]
     fn parses_ids_and_values() {

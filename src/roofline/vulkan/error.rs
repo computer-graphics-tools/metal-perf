@@ -1,13 +1,13 @@
-use ash::{LoadingError, vk};
+use ash::vk;
+
+use crate::vulkan;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("no Vulkan driver is installed")]
-    Driver(#[from] LoadingError),
+    #[error(transparent)]
+    Driver(#[from] vulkan::Error),
     #[error("Vulkan reported an error")]
     Vulkan(#[from] vk::Result),
-    #[error("no GPU with Vulkan 1.3 and a compute queue")]
-    NoGpu,
     #[error("the GPU cannot compute with 16-bit floats")]
     NoFloat16,
     #[error("no memory type fits a probe buffer")]

@@ -1,6 +1,5 @@
 //! What the compiler made of a kernel: registers, spills, code size and instruction mix, without running it.
 
-mod constant;
 mod error;
 mod metadata;
 mod occupancy;
@@ -13,12 +12,6 @@ use std::{fs, path::PathBuf};
 use metal::prelude::{MTLDevice, MTLDeviceExt};
 use serde::{Deserialize, Serialize};
 
-pub use crate::apple::shader::{
-    constant::{ConstantId, ConstantSpec, ConstantValue},
-    error::Error,
-    occupancy::{Agx3Occupancy, MAX_SG_PER_CORE, MODELED_GENERATION},
-    pipeline::{InstructionMix, StaticShaderStats},
-};
 use crate::apple::{
     host::Host,
     shader::{
@@ -31,6 +24,14 @@ use crate::apple::{
         source::measure_metal_source,
     },
     staging::StagingDir,
+};
+pub use crate::{
+    apple::shader::{
+        error::Error,
+        occupancy::{Agx3Occupancy, MAX_SG_PER_CORE, MODELED_GENERATION},
+        pipeline::{InstructionMix, StaticShaderStats},
+    },
+    constant::{ConstantId, ConstantSpec, ConstantValue, InvalidConstant},
 };
 
 const HOST_ARCHITECTURE: &str = "host";

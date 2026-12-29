@@ -36,8 +36,6 @@ pub enum Error {
         path: PathBuf,
         functions: Vec<String>,
     },
-    #[error("invalid --const specification `{0}`; expected <index_or_name>=<bool|u32|i32|f32|u16|i16|u8>:<value>")]
-    InvalidConstant(String),
     #[error("offline metal-tt requires numeric constant index (FunctionConstantIndex), got named constant `{0}`")]
     OfflineNamedConstant(String),
     #[error("--threads-per-tg must be positive, got {0}")]

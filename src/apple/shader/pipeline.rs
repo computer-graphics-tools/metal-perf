@@ -13,12 +13,12 @@ use metal::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::apple::{
-    cf::{cf_array_get, cf_array_len, cf_data_bytes, cf_dict_get, cf_number_i64, cf_string_to_string},
-    shader::{
-        Error,
-        constant::{ConstantId, ConstantSpec, ConstantValue},
+use crate::{
+    apple::{
+        cf::{cf_array_get, cf_array_len, cf_data_bytes, cf_dict_get, cf_number_i64, cf_string_to_string},
+        shader::Error,
     },
+    constant::{ConstantId, ConstantSpec, ConstantValue},
 };
 
 const COMPILE_PERF_STATS_OPTION: usize = (1 << 18) | 3;

@@ -2,15 +2,17 @@ use std::num::NonZeroUsize;
 
 use ash::vk;
 
-use crate::roofline::{
-    ChipLimits, Error as RooflineError, MatrixRate, Number,
-    vulkan::{
-        bfloat16_features::Bfloat16Features,
-        buffer::Buffer,
-        error::Error,
-        gpu::{Gpu, Push},
-        pipeline::Pipeline,
+use crate::{
+    roofline::{
+        ChipLimits, Error as RooflineError, MatrixRate, Number,
+        vulkan::{
+            buffer::Buffer,
+            error::Error,
+            gpu::{Gpu, Push},
+            pipeline::Pipeline,
+        },
     },
+    vulkan::Bfloat16Features,
 };
 
 /// Long enough for the clocks to rise and for the submission not to count, short enough not to block a desktop.

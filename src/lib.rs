@@ -1,5 +1,5 @@
-//! Instruments for GPU performance work. [`roofline`] runs on macOS, Windows and Linux; the rest is for Apple silicon and
-//! also covers the CPU, Neural Engine, memory, power and temperatures.
+//! Instruments for GPU performance work. [`roofline`] and `shader` run on macOS, Windows and Linux; the rest is for Apple silicon
+//! and also covers the CPU, Neural Engine, memory, power and temperatures.
 //!
 //! - `telemetry`: what the machine and single processes do, without privileges.
 //! - `ab`: interleaved A/B runs with a verdict that is `inconclusive` when the noise is too large.
@@ -15,10 +15,15 @@
 mod apple;
 #[cfg(feature = "cli")]
 pub mod cli;
+mod constant;
 pub mod roofline;
+#[cfg(not(target_os = "macos"))]
+mod vulkan;
 
 #[cfg(target_os = "macos")]
 pub use crate::apple::{
     AcceptanceRule, ChildError, Evaluation, Verdict, ab, air, bandwidth, capture, dwarf, extract, geometric_mean,
     geometric_mean_interval, host, median, profile, shader, telemetry,
 };
+#[cfg(not(target_os = "macos"))]
+pub use crate::vulkan::{Error as DriverError, shader};

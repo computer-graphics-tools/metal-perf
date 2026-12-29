@@ -1,4 +1,8 @@
-use std::{ffi::c_void, marker::PhantomData, ptr};
+use std::{
+    ffi::{CStr, c_void},
+    marker::PhantomData,
+    ptr,
+};
 
 use ash::vk;
 
@@ -14,6 +18,7 @@ pub struct Bfloat16Features<'a> {
 }
 
 impl Bfloat16Features<'_> {
+    pub const EXTENSION: &CStr = c"VK_KHR_shader_bfloat16";
     pub const COMPONENT_TYPE: vk::ComponentTypeKHR = vk::ComponentTypeKHR::from_raw(1_000_141_000);
 
     pub const fn new(cooperative_matrix: bool) -> Self {

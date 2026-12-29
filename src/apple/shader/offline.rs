@@ -6,11 +6,9 @@ use std::{
 use object::{Object, ObjectSection};
 use serde_json::{Value, json};
 
-use crate::apple::shader::{
-    Error,
+use crate::{
+    apple::shader::{Error, metadata::parse_gpu_metadata, pipeline::StaticShaderStats},
     constant::{ConstantId, ConstantSpec, ConstantValue},
-    metadata::parse_gpu_metadata,
-    pipeline::StaticShaderStats,
 };
 
 pub fn compile_metal_to_metallib(

@@ -1,10 +1,11 @@
-use std::{cmp::Reverse, ffi::CStr, time::Instant};
+use std::time::Instant;
 
-use ash::{Device, Entry, Instance, khr, vk};
+use ash::{Device, khr, vk};
 
-use crate::roofline::vulkan::{bfloat16_features::Bfloat16Features, error::Error, pipeline::Pipeline};
-
-const BFLOAT16: &CStr = c"VK_KHR_shader_bfloat16";
+use crate::{
+    roofline::vulkan::{error::Error, pipeline::Pipeline},
+    vulkan::{Bfloat16Features, Driver},
+};
 
 /// The push constants of every kernel.
 #[repr(C)]
@@ -22,19 +23,6 @@ pub struct MatrixShape {
     pub size: [u32; 3],
     pub inputs: vk::ComponentTypeKHR,
     pub sums: vk::ComponentTypeKHR,
-}
-
-/// The loaded driver. It outlives everything made from it.
-struct Driver {
-    entry: Entry,
-    instance: Instance,
-}
-
-impl Drop for Driver {
-    fn drop(&mut self) {
-        // SAFETY: `Gpu` destroys its device first.
-        unsafe { self.instance.destroy_instance(None) };
-    }
 }
 
 /// The fastest kind of GPU in this machine and a queue, for timing small probes.
@@ -55,42 +43,13 @@ pub struct Gpu {
 
 impl Gpu {
     pub fn new() -> Result<Self, Error> {
-        // SAFETY: Nothing else in this process unloads the driver.
-        let entry = unsafe { Entry::load()? };
-        let application = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
+        let driver = Driver::load()?;
+        let physical = driver.fastest_gpu()?;
+        let instance = &driver.instance;
         // SAFETY: Every structure below outlives the call that reads it, and all handles come from this instance.
         unsafe {
-            let instance =
-                entry.create_instance(&vk::InstanceCreateInfo::default().application_info(&application), None)?;
-            let driver = Driver {
-                entry,
-                instance,
-            };
-            let instance = &driver.instance;
-            let rank = |kind| match kind {
-                vk::PhysicalDeviceType::DISCRETE_GPU => 3,
-                vk::PhysicalDeviceType::INTEGRATED_GPU => 2,
-                vk::PhysicalDeviceType::VIRTUAL_GPU => 1,
-                _ => 0,
-            };
-            let (physical, base) = instance
-                .enumerate_physical_devices()?
-                .into_iter()
-                .map(|physical| (physical, instance.get_physical_device_properties(physical)))
-                .filter(|(_, base)| rank(base.device_type) > 0 && base.api_version >= vk::API_VERSION_1_3)
-                .min_by_key(|(_, base)| Reverse(rank(base.device_type)))
-                .ok_or(Error::NoGpu)?;
-            let family = instance
-                .get_physical_device_queue_family_properties(physical)
-                .iter()
-                .zip(0u32..)
-                .find(|(family, _)| family.queue_flags.contains(vk::QueueFlags::COMPUTE))
-                .ok_or(Error::NoGpu)?
-                .1;
-            let extensions = instance.enumerate_device_extension_properties(physical)?;
-            let has = |name| extensions.iter().any(|extension| extension.extension_name_as_c_str() == Ok(name));
-            let has_matrix = has(khr::cooperative_matrix::NAME);
-            let has_bfloat16 = has_matrix && has(BFLOAT16);
+            let has_matrix = physical.has(khr::cooperative_matrix::NAME);
+            let has_bfloat16 = has_matrix && physical.has(Bfloat16Features::EXTENSION);
 
             let mut matrix = vk::PhysicalDeviceCooperativeMatrixFeaturesKHR::default();
             let mut bfloat16 = Bfloat16Features::new(false);
@@ -102,7 +61,7 @@ impl Gpu {
             if has_bfloat16 {
                 supported = supported.push_next(&mut bfloat16);
             }
-            instance.get_physical_device_features2(physical, &mut supported);
+            instance.get_physical_device_features2(physical.raw, &mut supported);
             if v12.shader_float16 == vk::FALSE {
                 return Err(Error::NoFloat16);
             }
@@ -112,13 +71,13 @@ impl Gpu {
             let mut properties11 = vk::PhysicalDeviceVulkan11Properties::default();
             let mut properties13 = vk::PhysicalDeviceVulkan13Properties::default();
             instance.get_physical_device_properties2(
-                physical,
+                physical.raw,
                 &mut vk::PhysicalDeviceProperties2::default().push_next(&mut properties11).push_next(&mut properties13),
             );
             let mut matrix_shapes = Vec::new();
             if has_matrix {
                 let api = khr::cooperative_matrix::Instance::new(&driver.entry, instance);
-                for shape in api.get_physical_device_cooperative_matrix_properties(physical)? {
+                for shape in api.get_physical_device_cooperative_matrix_properties(physical.raw)? {
                     if shape.scope == vk::ScopeKHR::SUBGROUP
                         && shape.a_type == shape.b_type
                         && shape.c_type == shape.result_type
@@ -147,8 +106,9 @@ impl Gpu {
             let mut matrix = vk::PhysicalDeviceCooperativeMatrixFeaturesKHR::default().cooperative_matrix(true);
             let mut bfloat16 = Bfloat16Features::new(true);
             let priorities = [1.0];
-            let queues =
-                [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities)];
+            let queues = [vk::DeviceQueueCreateInfo::default()
+                .queue_family_index(physical.family)
+                .queue_priorities(&priorities)];
             let mut names = Vec::new();
             let mut info =
                 vk::DeviceCreateInfo::default().queue_create_infos(&queues).push_next(&mut v12).push_next(&mut v13);
@@ -157,32 +117,30 @@ impl Gpu {
                 info = info.push_next(&mut matrix);
             }
             if has_bfloat16 {
-                names.push(BFLOAT16.as_ptr());
+                names.push(Bfloat16Features::EXTENSION.as_ptr());
                 info = info.push_next(&mut bfloat16);
             }
-            let device = instance.create_device(physical, &info.enabled_extension_names(&names), None)?;
+            let device = instance.create_device(physical.raw, &info.enabled_extension_names(&names), None)?;
             let push = [vk::PushConstantRange::default()
                 .stage_flags(vk::ShaderStageFlags::COMPUTE)
                 .size(size_of::<Push>() as u32)];
             let mut gpu = Self {
-                memory: instance.get_physical_device_memory_properties(physical),
+                memory: instance.get_physical_device_memory_properties(physical.raw),
                 pool: vk::CommandPool::null(),
-                queue: device.get_device_queue(family, 0),
+                queue: device.get_device_queue(physical.family, 0),
                 fence: vk::Fence::null(),
                 layout: vk::PipelineLayout::null(),
-                name: base
-                    .device_name_as_c_str()
-                    .map_or_else(|_| "unknown".to_owned(), |name| name.to_string_lossy().into_owned()),
+                name: physical.name,
                 subgroup_size: properties11.subgroup_size,
                 largest_buffer: properties11.max_memory_allocation_size.min(properties13.max_buffer_size),
-                most_groups: base.limits.max_compute_work_group_count[0],
+                most_groups: physical.properties.limits.max_compute_work_group_count[0],
                 matrix_shapes,
                 device,
                 _driver: driver,
             };
             gpu.pool = gpu.device.create_command_pool(
                 &vk::CommandPoolCreateInfo::default()
-                    .queue_family_index(family)
+                    .queue_family_index(physical.family)
                     .flags(vk::CommandPoolCreateFlags::TRANSIENT),
                 None,
             )?;

@@ -1,8 +1,11 @@
 use std::io;
 
 #[cfg(target_os = "macos")]
-use crate::apple::{ab, air, bandwidth, capture, dwarf, extract, profile, shader, telemetry};
-use crate::roofline;
+use crate::apple::{ab, air, bandwidth, capture, dwarf, extract, profile, telemetry};
+use crate::{
+    roofline,
+    shader::{self, InvalidConstant},
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -27,7 +30,8 @@ pub enum Error {
     #[cfg(target_os = "macos")]
     #[error(transparent)]
     Profile(#[from] profile::Error),
-    #[cfg(target_os = "macos")]
+    #[error(transparent)]
+    Constant(#[from] InvalidConstant),
     #[error(transparent)]
     Shader(#[from] shader::Error),
     #[cfg(target_os = "macos")]

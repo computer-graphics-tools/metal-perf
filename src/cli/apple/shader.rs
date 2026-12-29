@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use clap::Args;
 
 use crate::{
-    apple::shader::{ConstantSpec, Error as ShaderError, MAX_SG_PER_CORE, ShaderReport, ShaderRequest},
+    apple::shader::{ConstantSpec, InvalidConstant, MAX_SG_PER_CORE, ShaderReport, ShaderRequest},
     cli::{
         apple::{Error, output::or_unavailable},
         output::print_json,
@@ -46,7 +46,7 @@ pub struct ShaderArgs {
 impl ShaderArgs {
     pub fn run(self) -> Result<(), Error> {
         let constants =
-            self.constants.iter().map(|spec| spec.parse()).collect::<Result<Vec<ConstantSpec>, ShaderError>>()?;
+            self.constants.iter().map(|spec| spec.parse()).collect::<Result<Vec<ConstantSpec>, InvalidConstant>>()?;
         let report = ShaderRequest {
             input: self.input,
             function: self.function,
