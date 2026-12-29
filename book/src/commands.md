@@ -139,7 +139,7 @@ it adds, and one that deletes lines may be up to 0.2% slower.
 
 ```toml
 [dependencies]
-metal-perf = { version = "0.5", default-features = false }
+metal-perf = { version = "0.6", default-features = false }
 ```
 
 ```rust,no_run
