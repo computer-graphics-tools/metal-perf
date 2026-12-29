@@ -23,6 +23,7 @@ both through a strict three-tier evidence loop in `metal-perf` (`--json` on ever
 | --- | --- |
 | How fast can this kernel possibly run here, and is arithmetic or memory the limit? | `metal-perf roofline [--flops N --dram-bytes N [--fp16] [--gpu-ms T]] [--json]` |
 | Does this SPIR-V kernel spill, and how many registers does it need (Windows, Linux)? | `metal-perf shader kernel.spv [--const ID=TYPE:VALUE] [--json]` |
+| Should a kernel copy data that it reads again into threadgroup memory on this chip? | `metal-perf roofline [--json]`: `staging`, below 1 the copy is faster |
 | What is the memory bandwidth ceiling per grid size? | `metal-perf bandwidth [--gib N] [--json]` |
 | Does an edit spill or use more registers? (No GPU run; occupancy tiers only on M1-generation GPUs) | `metal-perf shader <file.metal\|.metallib> --function fn [--threads-per-tg N] [--grid-tgs G] [--arch host\|applegpu_g17s] [--json]` |
 | Is the GPU cool & idle (`TVDG`, `TVMR`, `GPUPH`, `PMP0`, `GPU_CLTM`)? | `metal-perf telemetry status [--wait-cool] [--max-gpu-temp 58] [--json]` |
@@ -43,7 +44,8 @@ both through a strict three-tier evidence loop in `metal-perf` (`--json` on ever
 See `references/scientific-loop.md` for the full causal identifiability rules and prompt.
 
 1. **Baseline roofline & trace**: Measure `metal-perf roofline --json` once per machine (`chip.read_gbs`,
-   `chip.fp32_gflops`, `chip.fp16_gflops`, `chip.matrix[].gmacs`) and repeat it if `disturbances` is not empty.
+   `chip.fp32_gflops`, `chip.fp16_gflops`, `chip.matrix[].gmacs`,
+   `chip.staging[].time_ratio`) and repeat it if `disturbances` is not empty.
    Capture a tiny trace with `metal-perf capture`, run batched `metal-perf profile`, inspect
    `metal-perf shaders`, and run `metal-perf counters <dir> --encoder N --peak-bw-gbs <GB/s> --json`.
 2. **Tier 1 (static screen, zero GPU run)**: Before benchmarking an edit, run

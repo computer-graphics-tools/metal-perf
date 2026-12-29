@@ -92,6 +92,15 @@ impl RooflineArgs {
         for rate in &chip.matrix {
             println!("matrix:   {:.0} GMAC/s {:?} to {:?}", rate.gmacs, rate.inputs, rate.sums);
         }
+        for kinds in chip.staging.chunk_by(|a, b| a.values == b.values) {
+            let ratios: Vec<_> =
+                kinds.iter().map(|staging| format!("{:.2} at {}", staging.time_ratio, staging.reads)).collect();
+            println!(
+                "staging:  {:?} data read through a copy in threadgroup memory takes this share of the direct time: {} reads per value",
+                kinds[0].values,
+                ratios.join(", ")
+            );
+        }
         println!(
             "balance:  {:.1} FLOP/byte fp32, {:.1} fp16; kernels below it are limited by memory",
             chip.fp32_gflops / chip.read_gbs,

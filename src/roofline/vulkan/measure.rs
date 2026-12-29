@@ -4,7 +4,7 @@ use ash::vk;
 
 use crate::{
     roofline::{
-        ChipLimits, Error as RooflineError, MatrixRate, Number,
+        ChipLimits, Error as RooflineError, MatrixRate, Number, Staging,
         vulkan::{
             buffer::Buffer,
             error::Error,
@@ -24,6 +24,13 @@ const GROUP_BYTES: u64 = 65_536;
 const FLOPS_PER_GROUP: f64 = 256.0 * 16.0 * 8.0 * 2.0;
 const PRODUCTS_PER_ROUND: f64 = 16.0;
 const SMALL_BUFFER_BYTES: u64 = 256;
+/// The blocks of 16 KiB in `staging.comp`, few enough for the caches, so that DRAM does not hide the difference.
+const STAGED_BYTES: u64 = 16 * GROUP_BYTES;
+const STAGED_READS: u32 = 1 << 15;
+const STAGING_KERNELS: [(Number, [&[u8]; 2]); 2] = [
+    (Number::Fp32, [include_bytes!("kernels/direct_fp32.spv"), include_bytes!("kernels/copied_fp32.spv")]),
+    (Number::Fp16, [include_bytes!("kernels/direct_fp16.spv"), include_bytes!("kernels/copied_fp16.spv")]),
+];
 
 struct MatrixKernel {
     spirv: &'static [u8],
@@ -99,6 +106,8 @@ impl ChipLimits {
             one: 1,
         };
 
+        // Drivers may compress memory that was never written.
+        let fill = Pipeline::new(&gpu, include_bytes!("kernels/fill.spv"), &[])?;
         let [read_gbs, copy_gbs] = {
             let source = Buffer::new(&gpu, bytes, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
             let target = Buffer::new(&gpu, bytes, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
@@ -108,13 +117,7 @@ impl ChipLimits {
                 rounds: 1,
                 one: 1,
             };
-            // Drivers may compress memory that was never written.
-            gpu.timed(
-                &Pipeline::new(&gpu, include_bytes!("kernels/fill.spv"), &[])?,
-                push(result.address),
-                memory_groups,
-                1,
-            )?;
+            gpu.timed(&fill, push(result.address), memory_groups, 1)?;
             let rate = |spirv: &[u8], result, moved: u64| -> Result<f64, Error> {
                 let pipeline = Pipeline::new(&gpu, spirv, &[])?;
                 let seconds =
@@ -134,6 +137,27 @@ impl ChipLimits {
         };
         let fp32_gflops = peak_gflops(include_bytes!("kernels/fma32.spv"))?;
         let fp16_gflops = peak_gflops(include_bytes!("kernels/fma16.spv"))?;
+
+        let mut staging = Vec::new();
+        let blocks = Buffer::new(&gpu, STAGED_BYTES, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
+        let push = |rounds| Push {
+            source: blocks.address,
+            ..push(rounds)
+        };
+        gpu.timed(&fill, push(1), (STAGED_BYTES / GROUP_BYTES) as u32, 1)?;
+        for (values, kernels) in STAGING_KERNELS {
+            for reads in Staging::READS {
+                let seconds = |spirv| {
+                    let pipeline = Pipeline::new(&gpu, spirv, &[])?;
+                    seconds_per_step(repeats, |passes| gpu.timed(&pipeline, push(reads), STAGED_READS / reads, passes))
+                };
+                staging.push(Staging {
+                    values,
+                    reads,
+                    time_ratio: seconds(kernels[1])? / seconds(kernels[0])?,
+                });
+            }
+        }
 
         let mut matrix = Vec::new();
         for kernel in MATRIX_KERNELS {
@@ -171,6 +195,7 @@ impl ChipLimits {
             read_gbs,
             copy_gbs,
             matrix,
+            staging,
         })
     }
 }

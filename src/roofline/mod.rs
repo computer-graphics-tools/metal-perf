@@ -11,5 +11,5 @@ mod vulkan;
 
 pub use crate::roofline::{
     error::{DeviceError, Error},
-    limits::{Bound, ChipLimits, KernelLimit, MatrixRate, Number, Precision, Work},
+    limits::{Bound, ChipLimits, KernelLimit, MatrixRate, Number, Precision, Staging, Work},
 };

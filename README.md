@@ -79,8 +79,9 @@ flowchart LR
    whether arithmetic or memory limits it, the fastest possible time, and how close the measured time is. That covers
    arithmetic on the shader cores, not on the matrix units. The command also
    measures how fast the matrix units multiply: the Neural Accelerators in M5 and later GPU cores and, through Vulkan,
-   tensor cores and their like. On macOS it warns when other GPU work lowers the ceilings.
-   `metal-perf bandwidth` measures only memory, for more grid sizes.
+   tensor cores and their like. `staging` tells whether a kernel should copy cached data that it reads again into
+   threadgroup memory, which depends on the chip: below 1 the copy is faster. On macOS the command warns when other GPU
+   work lowers the ceilings. `metal-perf bandwidth` measures only memory, for more grid sizes.
 2. **Screen shader edits before running them.**
    `metal-perf shader <file.metal|.metallib> --function <fn> --threads-per-tg <N> --grid-tgs <G> --json`
    measures stripped code LOC/tokens, compiles in-process with `MTLPipelineOption` compiler stats

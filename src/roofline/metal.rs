@@ -7,7 +7,7 @@ use metal::{
 
 use crate::{
     apple::{bandwidth, bandwidth::Error, gpu::Gpu},
-    roofline::{ChipLimits, Error as RooflineError, MatrixRate, Number},
+    roofline::{ChipLimits, Error as RooflineError, MatrixRate, Number, Staging},
 };
 
 const THREADS: usize = 1 << 18;
@@ -27,6 +27,12 @@ const MATRIX_SIZE: [usize; 3] = [16, 32, 16];
 const MATRIX_PRODUCTS: usize = 16;
 const MATRIX_KERNELS: [(&str, Number, Number); 2] =
     [("int8", Number::Int8, Number::Int32), ("bf16", Number::Bf16, Number::Fp32)];
+const STAGED_BLOCK_BYTES: usize = 16 << 10;
+/// As many blocks as `staging.metal` reads, few enough for the caches, so that DRAM does not hide the difference.
+const STAGED_BLOCKS: usize = 64;
+const STAGED_READS: usize = 1 << 19;
+const STAGING_KERNELS: [(Number, [&str; 2]); 2] =
+    [(Number::Fp32, ["direct_fp32", "copied_fp32"]), (Number::Fp16, ["direct_fp16", "copied_fp16"])];
 
 impl ChipLimits {
     /// Keeps the fastest of at least `repeats` runs of every probe; `gib` is the buffer size for the memory probes.
@@ -60,6 +66,7 @@ impl ChipLimits {
             read_gbs: memory.read_peak_gbs,
             copy_gbs: memory.copy_peak_gbs,
             matrix: matrix_rates(&gpu, repeats)?,
+            staging: staging(&gpu, repeats)?,
         })
     }
 }
@@ -105,4 +112,34 @@ fn matrix_rates(
         });
     }
     Ok(rates)
+}
+
+fn staging(
+    gpu: &Gpu,
+    repeats: NonZeroUsize,
+) -> Result<Vec<Staging>, Error> {
+    let source = format!("#define BLOCK_BYTES {STAGED_BLOCK_BYTES}\n{}", include_str!("staging.metal"));
+    let data = gpu.private_buffer(STAGED_BLOCK_BYTES * STAGED_BLOCKS)?;
+    let mut staging = Vec::new();
+    for (values, kernels) in STAGING_KERNELS {
+        let pipelines = gpu.pipelines(&source, None, &kernels)?;
+        for reads in Staging::READS {
+            let seconds = |pipeline| {
+                gpu.fastest_seconds(repeats, |encoder| {
+                    encoder.set_compute_pipeline_state(pipeline);
+                    encoder.set_buffer(Some(&*data), 0, 0);
+                    encoder.set_bytes(&reads.to_ne_bytes(), 1);
+                    encoder.set_threadgroup_memory_length(STAGED_BLOCK_BYTES, 0);
+                    let groups = MTLSize::new(STAGED_READS / reads as usize, 1, 1);
+                    encoder.dispatch_threadgroups(groups, MTLSize::new(THREADGROUP_WIDTH, 1, 1));
+                })
+            };
+            staging.push(Staging {
+                values,
+                reads,
+                time_ratio: seconds(&pipelines[1])? / seconds(&pipelines[0])?,
+            });
+        }
+    }
+    Ok(staging)
 }

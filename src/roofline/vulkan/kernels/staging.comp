@@ -1,0 +1,48 @@
+#version 460
+// glslangValidator -V --target-env vulkan1.3 staging.comp -o direct_fp32.spv
+// glslangValidator -V --target-env vulkan1.3 -DCOPIED staging.comp -o copied_fp32.spv
+// glslangValidator -V --target-env vulkan1.3 -DHALF staging.comp -o direct_fp16.spv
+// glslangValidator -V --target-env vulkan1.3 -DHALF -DCOPIED staging.comp -o copied_fp16.spv
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_control_flow_attributes : require
+layout(local_size_x = 256) in;
+#ifdef HALF
+#define STORED f16vec4
+#define WORDS uvec2
+#define DECODE(words) f16vec4(unpackFloat2x16(words.x), unpackFloat2x16(words.y))
+const uint COUNT = 2048;
+#else
+#define STORED vec4
+#define WORDS uvec4
+#define DECODE(words) uintBitsToFloat(words)
+const uint COUNT = 1024;
+#endif
+layout(buffer_reference, std430) buffer Data { WORDS values[]; };
+layout(push_constant, std430) uniform Push { Data source; Data result; uint rounds; uint one; };
+#ifdef COPIED
+shared STORED copied[COUNT];
+#endif
+
+// Every group reads all values of one of 64 blocks of 16 KiB `rounds` times. The hash keeps groups that share a core from
+// sharing a block.
+void main() {
+    uint thread = gl_LocalInvocationIndex, block = (gl_WorkGroupID.x * 2654435761u >> 26) * COUNT;
+#ifdef COPIED
+    for (uint i = thread; i < COUNT; i += 256) copied[i] = DECODE(source.values[block + i]);
+    barrier();
+#endif
+    vec4 sum = vec4(0);
+    for (uint round = 0; round < rounds; ++round) {
+        uint first = (thread + round) % 256;
+        [[unroll]] for (uint i = 0; i < COUNT; i += 256) {
+#ifdef COPIED
+            sum = fma(sum, vec4(0.5), vec4(copied[first + i]));
+#else
+            sum = fma(sum, vec4(0.5), vec4(DECODE(source.values[block + first + i])));
+#endif
+        }
+    }
+    // Never true, but the compiler cannot know.
+    if (dot(sum, vec4(1)) == -77.0) result.values[0] = WORDS(one);
+}

@@ -12,6 +12,8 @@ pub struct ChipLimits {
     pub copy_gbs: f64,
     /// Rates of the matrix units: tensor cores, or the Neural Accelerators in M5 and later GPU cores. Empty without them.
     pub matrix: Vec<MatrixRate>,
+    /// Whether kernels should copy data that they read again into threadgroup memory.
+    pub staging: Vec<Staging>,
 }
 
 /// How fast matrix units multiply inputs that already are in registers.
@@ -21,6 +23,21 @@ pub struct MatrixRate {
     pub sums: Number,
     /// Multiplications, each with its addition, in 10^9 per second.
     pub gmacs: f64,
+}
+
+/// Cached blocks of 16 KiB that a threadgroup reads through a copy in threadgroup memory instead of from the buffer.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Staging {
+    pub values: Number,
+    /// How often the threadgroup reads each value.
+    pub reads: u32,
+    /// Time with the copy per time without it: below one, the copy is faster.
+    pub time_ratio: f64,
+}
+
+impl Staging {
+    /// The counts of reads that `ChipLimits::measure` times.
+    pub const READS: [u32; 3] = [1, 4, 16];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -109,6 +126,7 @@ mod tests {
             read_gbs: 100.0,
             copy_gbs: 90.0,
             matrix: Vec::new(),
+            staging: Vec::new(),
         };
         let limit = |flops, precision| {
             chip.kernel(&Work {
