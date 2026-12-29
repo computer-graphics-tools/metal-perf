@@ -17,7 +17,8 @@ use crate::{
 
 /// Long enough for the clocks to rise and for the submission not to count, short enough not to block a desktop.
 const SHORTEST_SECONDS: f64 = 0.1;
-const GROUPS: u32 = 32_768;
+/// Enough to fill every core several times. With more of them, setup weighs more than the rounds on phones.
+const GROUPS: u32 = 1_024;
 /// What the kernels do: bytes per group, and operations per thread or tile in one round.
 const GROUP_BYTES: u64 = 65_536;
 const FLOPS_PER_GROUP: f64 = 256.0 * 16.0 * 8.0 * 2.0;
@@ -64,19 +65,16 @@ fn seconds_per_step(
     while remaining > 0 {
         let seconds = run(steps)?;
         if seconds >= SHORTEST_SECONDS {
-            fastest = fastest.min(seconds);
+            fastest = fastest.min(seconds / f64::from(steps));
             remaining -= 1;
             continue;
         }
-        // The clocks can also rise between two runs, so a run that got too short starts all over.
         if steps == u32::MAX {
             return Err(Error::NoTime);
         }
         steps = (f64::from(steps) * (1.25 * SHORTEST_SECONDS / seconds).clamp(1.25, 8.0)).ceil() as u32;
-        fastest = f64::INFINITY;
-        remaining = repeats.get();
     }
-    Ok(fastest / f64::from(steps))
+    Ok(fastest)
 }
 
 impl ChipLimits {
