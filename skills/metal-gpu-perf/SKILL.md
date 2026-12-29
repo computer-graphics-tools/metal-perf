@@ -22,7 +22,7 @@ both through a strict three-tier evidence loop in `metal-perf` (`--json` on ever
 | Question | Command |
 | --- | --- |
 | How fast can this kernel possibly run here, and is arithmetic or memory the limit? | `metal-perf roofline [--flops N --dram-bytes N [--fp16] [--gpu-ms T]] [--json]` |
-| Does this SPIR-V kernel spill, and how many registers does it need (Windows, Linux)? | `metal-perf shader kernel.spv [--const ID=TYPE:VALUE] [--json]` |
+| Does this SPIR-V kernel spill, and how many registers does it need (Windows, Linux)? | `metal-perf shader kernel.spv... [--const ID=TYPE:VALUE] [--json]`, several versions side by side |
 | Should a kernel copy data that it reads again into threadgroup memory on this chip? | `metal-perf roofline [--json]`: `staging`, below 1 the copy is faster |
 | What is the memory bandwidth ceiling per grid size? | `metal-perf bandwidth [--gib N] [--json]` |
 | Does an edit spill or use more registers? (No GPU run; occupancy tiers only on M1-generation GPUs) | `metal-perf shader <file.metal\|.metallib> --function fn [--threads-per-tg N] [--grid-tgs G] [--arch host\|applegpu_g17s] [--json]` |

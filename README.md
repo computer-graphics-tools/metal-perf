@@ -89,9 +89,10 @@ flowchart LR
    and reports registers, spills and code size on every chip. On M1-generation GPUs it also gives occupancy tiers (at
    most `96` SIMD groups per core, `208 KiB` of registers in 8-register steps, `32 KiB` of threadgroup memory). M3 and
    later chips allocate registers while a kernel runs and have no such fixed tiers; M2 was not measured.
-   On Windows and Linux, `metal-perf shader <file.spv> [--function <fn>] [--const <id_or_name>=<type>:<value>] [--json]`
+   On Windows and Linux, `metal-perf shader <file.spv>... [--function <fn>] [--const <id_or_name>=<type>:<value>] [--json]`
    compiles a SPIR-V kernel and prints what the driver tells about it. On NVIDIA that is registers and code size, and the
-   memory that the driver added because values did not fit into the registers.
+   memory that the driver added because values did not fit into the registers. Several modules, such as versions of
+   one kernel, are shown side by side, and `result` is then a list.
 3. **Check unprivileged thermal & bandwidth readiness.**
    `metal-perf telemetry status --wait-cool --max-gpu-temp 58 --json` polls `AppleSMC` (GPU, DRAM, CPU, Neural Engine and hottest die temperature, fans and power),
    `IOReport` memory traffic and latency and `GPU Stats` (`GPUPH`, `GPU_CLTM`, `PWRCTRL`, `PMU_RC`, `GPU_PPM`), `IOAccelerator` utilization, and `NSProcessInfo.thermalState`.
