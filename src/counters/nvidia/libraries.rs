@@ -11,9 +11,11 @@ use libloading::Library;
 
 use crate::counters::Error;
 
-const CUPTI_FOLDER: &str = "extras/CUPTI/lib64";
 #[cfg(windows)]
 const CUDA_FOLDER: &str = "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA";
+/// Toolkits differ in which of these they have.
+#[cfg(windows)]
+const CUPTI_FOLDERS: &[&str] = &["extras/CUPTI/lib/x64", "extras/CUPTI/lib64"];
 #[cfg(windows)]
 const CUDA_LIBRARY: &str = "nvcuda.dll";
 #[cfg(windows)]
@@ -24,6 +26,8 @@ const HOST_LIBRARY: &str = "nvperf_host.dll";
 const TARGET_LIBRARY: &str = "nvperf_target.dll";
 #[cfg(not(windows))]
 const CUDA_FOLDER: &str = "/usr/local/cuda";
+#[cfg(not(windows))]
+const CUPTI_FOLDERS: &[&str] = &["extras/CUPTI/lib64"];
 #[cfg(not(windows))]
 const CUDA_LIBRARY: &str = "libcuda.so.1";
 #[cfg(not(windows))]
@@ -47,7 +51,14 @@ impl Libraries {
     /// `folder` holds CUPTI if it is not the CUDA toolkit's own.
     pub fn load(folder: Option<&Path>) -> Result<Self, Error> {
         let folder = folder.map_or_else(
-            || env::var_os("CUDA_PATH").map_or_else(|| CUDA_FOLDER.into(), PathBuf::from).join(CUPTI_FOLDER),
+            || {
+                let toolkit = env::var_os("CUDA_PATH").map_or_else(|| CUDA_FOLDER.into(), PathBuf::from);
+                CUPTI_FOLDERS
+                    .iter()
+                    .map(|folder| toolkit.join(folder))
+                    .find(|folder| folder.is_dir())
+                    .unwrap_or(toolkit)
+            },
             Path::to_owned,
         );
         let library = fs::read_dir(&folder)
