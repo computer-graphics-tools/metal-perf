@@ -3,6 +3,7 @@
 
 mod compiler;
 mod error;
+mod machine_code;
 mod module;
 
 use std::{fs, path::PathBuf};
@@ -12,7 +13,10 @@ use serde::Serialize;
 use crate::vulkan::shader::{compiler::Compiler, module::Module};
 pub use crate::{
     constant::{ConstantId, ConstantSpec, ConstantValue, InvalidConstant},
-    vulkan::shader::error::Error,
+    vulkan::shader::{
+        error::Error,
+        machine_code::{MachineCode, MachineLoop},
+    },
 };
 
 #[derive(Debug, Clone)]
@@ -34,6 +38,8 @@ pub struct ShaderReport {
     pub shared_memory_bytes: Option<u64>,
     /// The programs that the driver made of the kernel, most often one.
     pub programs: Vec<Program>,
+    /// `None` on GPUs of other vendors, and without NVIDIA's `nvdisasm` in `PATH` or below `CUDA_PATH`.
+    pub machine_code: Option<MachineCode>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -78,9 +84,11 @@ impl ShaderRequest {
         let constants = self.constants.iter().map(|spec| module.specialize(spec)).collect::<Result<Vec<_>, _>>()?;
         let shared_memory_bytes = module.shared_memory_bytes();
         let compiler = Compiler::new()?;
+        let (programs, machine_code) = compiler.compile(&module, &function, &constants, shared_memory_bytes)?;
         Ok(ShaderReport {
             input: self.input.clone(),
-            programs: compiler.compile(&module, &function, &constants, shared_memory_bytes)?,
+            programs,
+            machine_code,
             function,
             device: compiler.device_name.clone(),
             driver: compiler.driver_name.clone(),

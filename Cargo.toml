@@ -38,3 +38,4 @@ regex = "1.13"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 ash = "0.38"
+ruzstd = "0.9.1"

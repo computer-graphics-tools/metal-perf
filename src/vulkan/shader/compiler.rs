@@ -7,7 +7,7 @@ use ash::{Device, ext, khr, vk};
 
 use crate::vulkan::{
     Bfloat16Features, Driver,
-    shader::{Error, Program, Spill, Statistic, module::Module},
+    shader::{Error, MachineCode, Program, Spill, Statistic, module::Module},
 };
 
 const LOCAL_MEMORY: &str = "Local Memory Size";
@@ -99,7 +99,7 @@ impl Compiler {
         function: &str,
         constants: &[(u32, Vec<u8>)],
         shared_memory_bytes: Option<u64>,
-    ) -> Result<Vec<Program>, Error> {
+    ) -> Result<(Vec<Program>, Option<MachineCode>), Error> {
         let bindings = module.bindings()?;
         let sets = bindings.iter().map(|binding| binding.set + 1).max().unwrap_or(0);
         let mut data = Vec::new();
@@ -147,16 +147,24 @@ impl Compiler {
                 .flags(vk::PipelineCreateFlags::CAPTURE_STATISTICS_KHR)
                 .stage(stage)
                 .layout(layout)];
-            let created = self.device.create_compute_pipelines(vk::PipelineCache::null(), &info, None);
+            let cache = self.device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None)?;
+            let created = self.device.create_compute_pipelines(cache, &info, None);
             let pipeline = created.map_err(|(_, error)| error)?[0];
             let programs = self.programs(pipeline, shared_memory_bytes);
+            let entries = self.device.get_pipeline_cache_data(cache);
+            self.device.destroy_pipeline_cache(cache, None);
             self.device.destroy_pipeline(pipeline, None);
             self.device.destroy_shader_module(shader, None);
             self.device.destroy_pipeline_layout(layout, None);
             for layout in layouts {
                 self.device.destroy_descriptor_set_layout(layout, None);
             }
-            programs
+            let machine_code = if self.is_nvidia {
+                MachineCode::read(&entries?, &self.device_name)?
+            } else {
+                None
+            };
+            Ok((programs?, machine_code))
         }
     }
 

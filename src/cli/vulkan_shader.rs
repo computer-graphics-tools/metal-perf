@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{cmp::Reverse, collections::BTreeSet, path::PathBuf};
 
 use clap::Args;
 
@@ -69,6 +69,17 @@ fn print_report(report: &ShaderReport) {
             );
         }
     }
+    if let Some(code) = &report.machine_code {
+        println!("machine code: {} instructions", code.instructions);
+        for found in &code.loops {
+            let mut mix: Vec<_> = found.mix.iter().collect();
+            mix.sort_by_key(|(_, count)| Reverse(**count));
+            let mix: Vec<_> = mix.iter().map(|(name, count)| format!("{name} {count}")).collect();
+            println!("  loop at {:#x}: {} instructions ({})", found.address, found.instructions, mix.join(", "));
+        }
+    } else if report.device.starts_with("NVIDIA") {
+        println!("machine code: needs nvdisasm of the CUDA toolkit, in PATH or below CUDA_PATH");
+    }
 }
 
 /// One column per report. Leaves out what is zero in all of them.
@@ -94,5 +105,15 @@ fn print_comparison(reports: &[ShaderReport]) {
                 println!("{}  {name}", columns.map(|column| format!("{column:>8}")).collect::<String>());
             }
         }
+    }
+    let longest: Vec<_> =
+        reports.iter().map(|report| report.machine_code.as_ref().and_then(|code| code.loops.first())).collect();
+    let names: BTreeSet<_> = longest.iter().flatten().flat_map(|found| found.mix.keys()).collect();
+    if !names.is_empty() {
+        println!("instructions in the longest loop:");
+    }
+    for name in names {
+        let counts = longest.iter().map(|found| found.and_then(|found| found.mix.get(name)).copied().unwrap_or(0));
+        println!("{}  {name}", counts.map(|count| format!("{count:>8}")).collect::<String>());
     }
 }

@@ -36,4 +36,12 @@ pub enum Error {
     Vulkan(#[from] vk::Result),
     #[error("the driver does not tell what it compiled (VK_KHR_pipeline_executable_properties)")]
     NoStatistics,
+    #[error("the pipeline cache of the driver holds no machine code in the known form")]
+    NoMachineCode,
+    #[error("could not run NVIDIA's tools on the machine code")]
+    Disassembler(#[source] io::Error),
+    #[error("NVIDIA's tool failed: {0}")]
+    DisassemblerFailed(String),
+    #[error("nvidia-smi does not know the GPU `{0}`")]
+    UnknownShaderModel(String),
 }
