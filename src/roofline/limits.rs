@@ -43,7 +43,9 @@ impl Staging {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Number {
+    Int4,
     Int8,
+    Int16,
     Int32,
     Bf16,
     Fp16,

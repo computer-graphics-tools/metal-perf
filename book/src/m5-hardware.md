@@ -4,7 +4,7 @@ Learn which parts of an M5 GPU your kernel uses, and which limits it must respec
 
 ## Overview
 
-An Apple GPU runs many SIMD groups at once. They share the arithmetic units, the memory system, and the storage on the chip. M5 adds a Neural Accelerator to each GPU core. This matrix hardware is separate from the CPU's matrix coprocessor and from the Neural Engine. For Apple's introduction, see [the M5 machine learning overview](https://developer.apple.com/videos/play/tech-talks/111432/).
+An Apple GPU runs many SIMD groups at once. They share the arithmetic units, the memory system, and the storage on the chip. M5 adds a Neural Accelerator to each GPU core. It sits beside the core's other pipelines, such as the ALUs, and does only matrix multiplication. Compiler and driver symbols call it the *MXU*. It's separate from the CPU's matrix coprocessor and from the Neural Engine. For Apple's introduction, see [the M5 machine learning overview](https://developer.apple.com/videos/play/tech-talks/111432/).
 
 ![The GPU, CPU, and Neural Engine of an M5 chip share one unified memory. Each of the ten GPU cores has its own Neural Accelerator, and all cores share the GPU cache.](images/chip-overview.svg)
 
@@ -40,6 +40,8 @@ The device creates only one type of counter heap, `type == 1` (`AGXTimestampCoun
 - **Caches and unified memory** serve accesses at different levels. The size of your tensors differs from the traffic measured at each level.
 - **Occupancy management** adjusts how many SIMD groups are resident when resources run short. More resident groups don't guarantee more progress.
 
+Since M3 and A17 Pro, the register file is a cache and no longer the permanent home of the registers. Registers, threadgroup and tile memory, stack, and buffer data share a few larger caches. What doesn't fit moves to the next cache level or to main memory. For the design, see [Explore GPU advancements in M3 and A17 Pro](https://developer.apple.com/videos/play/tech-talks/111375/).
+
 M5's second-generation Dynamic Caching manages the on-chip storage that shaders use. Register pressure, L1 pressure, and stalled memory requests can all change its occupancy target. Absolute cache sizes and register-file capacity aren't known. [Measured residency](counter-architecture.md#know-the-occupancy-limits) shows that M5 doesn't follow the fixed register tiers of M1. For more, see [Apple's architecture and profiling overview](https://developer.apple.com/videos/play/tech-talks/111431/).
 
 ## Follow the data through memory
@@ -71,6 +73,12 @@ The following table shows which native instructions appear in tested shaders for
 | Mixed half × INT8 | Integer operands converted before floating-point matrix operations | Whether the hardware multiplies mixed formats natively |
 
 To choose a route, see [Matrix operations](matmul.md). For the instruction forms in each build, see [Native instruction reference](instruction-set.md).
+
+## Don't confuse it with the Neural Engine
+
+The Neural Engine is a separate processor that apps reach through Core ML. Metal shaders can't use it.
+
+It multiplies in FP16. [Core ML Tools](https://apple.github.io/coremltools/docs-guides/source/typed-execution.html) doesn't use it for a model typed in FP32. Measurements on M1 and M5 in an [independent study](https://arxiv.org/abs/2606.22283) found no BF16 or FP32 arithmetic, only a wider sum. The Neural Accelerators also take BF16 and integer tensors, so a model can fit one and not the other.
 
 ## Know what's still unknown
 

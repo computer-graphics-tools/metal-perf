@@ -8,4 +8,6 @@ pub enum Error {
     Vulkan(#[from] vk::Result),
     #[error("no GPU with Vulkan 1.3 and a compute queue")]
     NoGpu,
+    #[error("no memory type fits a buffer")]
+    NoMemoryType,
 }

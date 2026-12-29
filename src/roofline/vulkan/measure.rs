@@ -6,13 +6,12 @@ use crate::{
     roofline::{
         ChipLimits, Error as RooflineError, MatrixRate, Number, Staging,
         vulkan::{
-            buffer::Buffer,
             error::Error,
             gpu::{Gpu, Push},
             pipeline::Pipeline,
         },
     },
-    vulkan::Bfloat16Features,
+    vulkan::{Bfloat16Features, Buffer},
 };
 
 /// Long enough for the clocks to rise and for the submission not to count, short enough not to block a desktop.
@@ -98,7 +97,10 @@ impl ChipLimits {
         }
         let memory_groups = memory_groups as u32;
         let visible = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
-        let result = Buffer::new(&gpu, SMALL_BUFFER_BYTES, visible)?;
+        let buffer = |bytes, properties| -> Result<Buffer, Error> {
+            Ok(Buffer::new(&gpu.device, gpu.memory_types(), bytes, vk::BufferUsageFlags::empty(), properties)?)
+        };
+        let result = buffer(SMALL_BUFFER_BYTES, visible)?;
         let push = |rounds| Push {
             source: 0,
             result: result.address,
@@ -109,8 +111,8 @@ impl ChipLimits {
         // Drivers may compress memory that was never written.
         let fill = Pipeline::new(&gpu, include_bytes!("kernels/fill.spv"), &[])?;
         let [read_gbs, copy_gbs] = {
-            let source = Buffer::new(&gpu, bytes, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
-            let target = Buffer::new(&gpu, bytes, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
+            let source = buffer(bytes, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
+            let target = buffer(bytes, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
             let push = |result| Push {
                 source: source.address,
                 result,
@@ -139,7 +141,7 @@ impl ChipLimits {
         let fp16_gflops = peak_gflops(include_bytes!("kernels/fma16.spv"))?;
 
         let mut staging = Vec::new();
-        let blocks = Buffer::new(&gpu, STAGED_BYTES, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
+        let blocks = buffer(STAGED_BYTES, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
         let push = |rounds| Push {
             source: blocks.address,
             ..push(rounds)
@@ -169,9 +171,9 @@ impl ChipLimits {
                 let [rows, columns, depth] = shape.size;
                 let constants = [gpu.subgroup_size, rows, columns, depth];
                 let pipeline = Pipeline::new(&gpu, kernel.spirv, &constants)?;
-                result.take_word()?;
+                result.take_word().map_err(Error::from)?;
                 let seconds = seconds_per_step(repeats, |rounds| gpu.timed(&pipeline, push(rounds), GROUPS, 1))?;
-                if result.take_word()? != 0 {
+                if result.take_word().map_err(Error::from)? != 0 {
                     return Err(RooflineError::WrongResult {
                         inputs: kernel.inputs.0,
                         sums: kernel.sums.0,

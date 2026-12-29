@@ -27,7 +27,7 @@ For the full lifecycle, see [Understanding the Metal 4 core API](https://develop
 
 ## Encode every dependency
 
-In Metal 4, encoding two dispatches in order doesn't express every resource dependency between them. Use the synchronization primitive whose scope covers both the producer and the consumer. See [Resource synchronization](https://developer.apple.com/documentation/metal/resource-synchronization).
+A Metal 4 compute encoder runs its commands concurrently. An earlier `MTLComputeCommandEncoder` runs them serially unless you create it with the concurrent dispatch type. In Metal 4, encoding two dispatches in order therefore doesn't express a resource dependency between them. Use the synchronization primitive whose scope covers both the producer and the consumer. See [Resource synchronization](https://developer.apple.com/documentation/metal/resource-synchronization).
 
 ![Dispatch A stores to a region of a buffer that dispatch B loads. Without synchronization the accesses overlap in time. A barrier makes dispatch B start after dispatch A finishes.](images/dispatch-dependency.svg)
 

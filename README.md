@@ -2,7 +2,7 @@
 
 Performance instruments for GPUs, as a command-line tool and a Rust library. `roofline` measures what a chip can do at
 most and `shader` shows what the compiler made of a kernel, both through Metal on macOS and Vulkan elsewhere. Everything
-else is for Apple silicon. GPU first: traces, hardware counters and memory bandwidth. Around it: CPU, Neural Engine, memory, power,
+else is for Apple silicon, NVIDIA GPUs and Android phones. GPU first: traces, hardware counters and memory bandwidth. Around it: CPU, Neural Engine, memory, power,
 temperatures and per-process use, all without `sudo`. A/B runs turn measurements into a verdict.
 
 It wraps Xcode 27's GPU tools (`gpucapture`, `gpudebug`) and the Metal toolchain (`metal-tt`, `metal-objdump`),
@@ -16,8 +16,12 @@ cargo install metal-perf --locked
 
 Requirements:
 
-- macOS on Apple silicon. Windows and Linux have `roofline` and `shader`, on a GPU with a Vulkan 1.3 driver.
-  `roofline` also needs 16-bit floats, `shader` a driver with `VK_KHR_pipeline_executable_properties`.
+- macOS on Apple silicon. Windows, Linux and Android have `roofline`, `shader`, `counters` and `telemetry status`, on a GPU
+  with a Vulkan 1.3 driver. `roofline` also needs 16-bit floats, `shader` a driver with
+  `VK_KHR_pipeline_executable_properties`.
+- There, `counters run` and `counters kernel` read NVIDIA GPUs through CUPTI from the
+  [CUDA toolkit](https://developer.nvidia.com/cuda-downloads), in an account that may read performance counters. On Android,
+  `counters run` needs an `adb` shell and nothing else.
 - Xcode 27 or later for `capture` and `profile` (`gpucapture` and `gpudebug`).
 - The Metal toolchain for `shader` with `--arch`, `--define` or `--include` and `air` (`xcrun metal-tt`,
   `xcrun metal-objdump`). Install with `xcodebuild -downloadComponent MetalToolchain` if missing.
@@ -30,7 +34,8 @@ Requirements:
 - **JSON.** Every command except `capture` and `profile` takes `--json` and prints
   `{"meta": {schema, version, command, host}, "result": …}`.
 - **Remote Macs.** `metal-perf --host <ssh destination> …` runs the command there. It must be installed there,
-  and file paths are paths there. From Windows and Linux only `roofline` and `shader` can be sent.
+  and file paths are paths there. From Windows and Linux only `roofline`, `shader`, `counters` and
+  `telemetry status` can be sent.
 - **Exit codes.** `ab` exits with 0 for `keep`, 3 for `reject` and 4 for `inconclusive`. A comparison of three or more
   variants has no single verdict and exits with 0. Wrong arguments exit with 2 and every other failure with 1; `telemetry run`
   also exits with 1 when its command fails. A verdict needs at least four paired rounds after warm-up, a 95% confidence
@@ -128,6 +133,24 @@ flowchart LR
    (`net_gain_pct = gain_pct - lambda_pct * max(0, delta_loc) / 100`, rewarding negative-LOC parity
    within `-0.2%`). For sustained hot-GPU throughput and energy under thermal equilibrium, run
    `metal-perf ab soak`. Re-analyze saved directories later with `metal-perf ab report`.
+
+### NVIDIA GPUs and Android phones
+
+- `metal-perf counters list [text...]` shows the counters that this GPU has, from lists built into the program: 3,863 of
+  the RTX 4090, 2,932 of Adreno 8xx and 62 of the PowerVR DXT in the Pixel 10. Of the RTX 4090's, `counters run` reads the
+  1,437 marked `Sampled`, and `counters kernel` those and the 2,172 marked `Profiler`. The other 254 need a CUDA kernel.
+- `metal-perf counters run --counter <name>... [--interval-us 1000] [--json] -- <cmd>` samples counters while a command runs,
+  for example `dram__bytes_read.sum` or `SP_BUSY_CYCLES`. They count what every program does on the GPU.
+  The command runs again for counters that an NVIDIA GPU cannot count at once.
+- `metal-perf counters kernel <kernel.spv> --groups X Y Z [--counter <name>...] [--push buffer] [--push u32:64] [--json]` runs
+  one Vulkan kernel on an NVIDIA GPU and counts exactly what it does, with every counter if none is named.
+- `metal-perf telemetry status [--json]` reads clocks, power and temperatures. On Android it also tells when the screen is
+  off, which can slow a phone to a third of its speed; `roofline` warns about that too.
+- `metal-perf accelerator [--json]` measures the Hexagon of a Snapdragon phone or the TPU of a Google Tensor phone: how fast
+  it multiplies by constant weights, how fast it reads them, and what a call costs.
+
+[Counters on NVIDIA GPUs and Android phones](book/src/other-gpus.md) explains the names and what the Neural Accelerators
+report.
 
 ## Reading the numbers
 

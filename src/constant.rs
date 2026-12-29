@@ -42,31 +42,57 @@ impl FromStr for ConstantSpec {
             Ok(index) => ConstantId::Index(index),
             Err(_) => ConstantId::Name(id_part.to_owned()),
         };
-        let (ty, val) = rhs.split_once(':').ok_or_else(invalid)?;
-        let value = match ty {
+        let value = rhs.parse().map_err(|_| invalid())?;
+        Ok(ConstantSpec {
+            id,
+            value,
+        })
+    }
+}
+
+impl FromStr for ConstantValue {
+    type Err = InvalidConstant;
+
+    /// Parses `<type>:<value>`.
+    fn from_str(spec: &str) -> Result<Self, Self::Err> {
+        let invalid = || InvalidConstant(spec.to_owned());
+        let (ty, val) = spec.split_once(':').ok_or_else(invalid)?;
+        Ok(match ty {
             "bool" => match val {
-                "true" | "1" => ConstantValue::Bool(true),
-                "false" | "0" => ConstantValue::Bool(false),
+                "true" | "1" => Self::Bool(true),
+                "false" | "0" => Self::Bool(false),
                 _ => return Err(invalid()),
             },
-            "u32" => ConstantValue::U32(val.parse().map_err(|_| invalid())?),
-            "i32" => ConstantValue::I32(val.parse().map_err(|_| invalid())?),
+            "u32" => Self::U32(val.parse().map_err(|_| invalid())?),
+            "i32" => Self::I32(val.parse().map_err(|_| invalid())?),
             "f32" => {
                 let parsed: f32 = val.parse().map_err(|_| invalid())?;
                 if !parsed.is_finite() {
                     return Err(invalid());
                 }
-                ConstantValue::F32(parsed)
+                Self::F32(parsed)
             },
-            "u16" => ConstantValue::U16(val.parse().map_err(|_| invalid())?),
-            "i16" => ConstantValue::I16(val.parse().map_err(|_| invalid())?),
-            "u8" => ConstantValue::U8(val.parse().map_err(|_| invalid())?),
+            "u16" => Self::U16(val.parse().map_err(|_| invalid())?),
+            "i16" => Self::I16(val.parse().map_err(|_| invalid())?),
+            "u8" => Self::U8(val.parse().map_err(|_| invalid())?),
             _ => return Err(invalid()),
-        };
-        Ok(ConstantSpec {
-            id,
-            value,
         })
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl ConstantValue {
+    /// The bytes that Vulkan expects. A `bool` takes four.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        match self {
+            Self::Bool(value) => u32::from(*value).to_ne_bytes().to_vec(),
+            Self::U32(value) => value.to_ne_bytes().to_vec(),
+            Self::I32(value) => value.to_ne_bytes().to_vec(),
+            Self::F32(value) => value.to_ne_bytes().to_vec(),
+            Self::U16(value) => value.to_ne_bytes().to_vec(),
+            Self::I16(value) => value.to_ne_bytes().to_vec(),
+            Self::U8(value) => value.to_ne_bytes().to_vec(),
+        }
     }
 }
 

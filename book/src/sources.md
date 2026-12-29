@@ -21,6 +21,9 @@ API availability, storage representation, accepted operand type, native arithmet
 | [MPP programming guide, version 1](https://developer.apple.com/download/files/Metal-Performance-Primitives-Programming-Guide.pdf) | TensorOps execution and GEMM starting points |
 | [M5/A19 machine learning overview](https://developer.apple.com/videos/play/tech-talks/111432/) | GPU Neural Accelerators and matrix-kernel design |
 | [M5/A19 graphics and profiling overview](https://developer.apple.com/videos/play/tech-talks/111431/) | Dynamic Caching, occupancy influences, and profiling |
+| [M3/A17 Pro GPU overview](https://developer.apple.com/videos/play/tech-talks/111375/) | Core layout, the register file as a cache, and occupancy |
+| [Scaling compute workloads](https://developer.apple.com/videos/play/wwdc2022/10159/) | Occupancy guideline, concurrent dispatches, and threadgroups across cores |
+| [CUDA programming guide](https://docs.nvidia.com/cuda/cuda-programming-guide/) | NVIDIA's terms for the same ideas |
 | [Metal tensor operations](https://developer.apple.com/videos/play/wwdc2026/330/) | Cooperative intermediates, reductions, and supported tensor representations |
 | [Metal developer tools](https://developer.apple.com/metal/tools/) | Capture, inspection, and performance-tool roles |
 | [GPU investigation with agents](https://developer.apple.com/documentation/xcode/investigating-gpu-issues-with-ai-agents) | Scripted capture and debugger workflow |
@@ -46,8 +49,11 @@ API availability, storage representation, accepted operand type, native arithmet
 | Repository or paper | What it covers |
 | --- | --- |
 | [`BaseRT` (`arXiv:2607.19438`) / `basecompute/baseRT`](https://github.com/basecompute/baseRT) | M5 Neural Accelerator / Metal 4 `matmul2d` and TensorOps characterization |
+| [Apple Neural Engine study](https://arxiv.org/abs/2606.22283) | Number formats, limits, and performance of the Neural Engine, measured on M1 and M5 |
 | [`ml-explore/mlx`](https://github.com/ml-explore/mlx) | Production Metal GEMM and quantized kernels, and Metal 4 Neural Accelerator paths |
 | [`ggml-org/llama.cpp`](https://github.com/ggml-org/llama.cpp) | Metal quantized GEMV/GEMM kernels and simdgroup matrix fallbacks |
+| [Mesa](https://gitlab.freedesktop.org/mesa/mesa), its Freedreno register database (MIT license) | Names of the Adreno 8xx hardware counters |
+| [NVIDIA nvperf-core](https://github.com/NVIDIA/nvperf-core) (Apache License 2.0) | Declarations of the profiler that counts around Vulkan kernels |
 | [`dougallj/applegpu`](https://github.com/dougallj/applegpu) & Asahi Linux Mesa `agx` | Apple GPU ISA, register allocation, and uniform/shader execution semantics |
 | [`philipturner/metal-benchmarks`](https://github.com/philipturner/metal-benchmarks) | Apple silicon memory bandwidth, ALU/matrix ceilings, and occupancy studies |
 | [`tmc/gputrace`](https://github.com/tmc/gputrace) & [`bearcove/gputrace-rs`](https://github.com/bearcove/gputrace-rs) | `.gputrace` capture structure and APS counter extraction tooling |

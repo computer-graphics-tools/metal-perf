@@ -8,7 +8,7 @@ The Metal compiler lowers AIR to machine code through LLVM intrinsics named `llv
 
 They give you operations that public MSL doesn't have:
 
-- 16×16×16 and 16×8×16 matrix multiplications on the MXU, the matrix unit in the GPU core, with operand-transpose and signedness flags
+- 16×16×16 and 16×8×16 matrix multiplications on the MXU, which Apple's documentation calls the Neural Accelerator, with operand-transpose and signedness flags
 - Loads and stores with an explicit cache policy
 - Masked loads and stores
 - Packed small-integer and FP8 conversions

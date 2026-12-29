@@ -7,6 +7,8 @@ use serde::Serialize;
 
 #[cfg(target_os = "macos")]
 use crate::apple::telemetry::Sampler;
+#[cfg(target_os = "android")]
+use crate::telemetry::slowdowns;
 use crate::{
     cli::{Error, output::print_json},
     roofline::{Bound, ChipLimits, KernelLimit, Precision, Work},
@@ -57,15 +59,24 @@ fn disturbances() -> Result<Option<Vec<String>>, Error> {
     Ok(Some(Sampler::open()?.sample(IDLE_CHECK)?.unready_reasons(None)))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "android")]
+fn disturbances() -> Result<Option<Vec<String>>, Error> {
+    Ok(Some(slowdowns()?))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "android")))]
 fn disturbances() -> Result<Option<Vec<String>>, Error> {
     Ok(None)
 }
 
 impl RooflineArgs {
     pub fn run(&self) -> Result<(), Error> {
+        // A phone's screen may go off during the measurement, and the measurement itself makes a Mac busy.
+        #[cfg(not(target_os = "android"))]
         let disturbances = disturbances()?;
         let chip = ChipLimits::measure(self.gib, self.repeats)?;
+        #[cfg(target_os = "android")]
+        let disturbances = disturbances()?;
         let work = self.flops.zip(self.dram_bytes).map(|(flops, dram_bytes)| Work {
             flops,
             dram_bytes,

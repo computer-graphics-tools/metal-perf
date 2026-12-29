@@ -28,6 +28,7 @@
 - [Profiling compute kernels](profiling.md)
 - [GPU metric reference](gpu-metrics.md)
 - [GPU counter architecture](counter-architecture.md)
+- [Counters on NVIDIA GPUs and Android phones](other-gpus.md)
 - [Controlling run conditions](telemetry.md)
 - [Comparing kernel performance](autotuning.md)
 

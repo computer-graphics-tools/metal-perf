@@ -43,7 +43,7 @@ pub struct Gpu {
 
 impl Gpu {
     pub fn new() -> Result<Self, Error> {
-        let driver = Driver::load()?;
+        let driver = Driver::load(&[])?;
         let physical = driver.fastest_gpu()?;
         let instance = &driver.instance;
         // SAFETY: Every structure below outlives the call that reads it, and all handles come from this instance.

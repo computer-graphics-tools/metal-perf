@@ -1,7 +1,11 @@
 use std::io;
 
+#[cfg(target_os = "android")]
+use crate::accelerator;
 #[cfg(target_os = "macos")]
 use crate::apple::{ab, air, bandwidth, capture, dwarf, extract, profile, telemetry};
+#[cfg(not(target_os = "macos"))]
+use crate::{counters, telemetry};
 use crate::{
     roofline,
     shader::{self, InvalidConstant},
@@ -9,6 +13,9 @@ use crate::{
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[cfg(target_os = "android")]
+    #[error(transparent)]
+    Accelerator(#[from] accelerator::Error),
     #[cfg(target_os = "macos")]
     #[error(transparent)]
     Ab(#[from] ab::Error),
@@ -21,6 +28,9 @@ pub enum Error {
     #[cfg(target_os = "macos")]
     #[error(transparent)]
     Capture(#[from] capture::Error),
+    #[cfg(not(target_os = "macos"))]
+    #[error(transparent)]
+    Counters(#[from] counters::Error),
     #[cfg(target_os = "macos")]
     #[error(transparent)]
     Dwarf(#[from] dwarf::Error),
@@ -34,7 +44,6 @@ pub enum Error {
     Constant(#[from] InvalidConstant),
     #[error(transparent)]
     Shader(#[from] shader::Error),
-    #[cfg(target_os = "macos")]
     #[error(transparent)]
     Telemetry(#[from] telemetry::Error),
     #[error(transparent)]

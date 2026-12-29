@@ -25,6 +25,7 @@ The following table shows where to find each subject.
 | Copy interfaces, layouts, bounds, and staging storage | [Staging tiles in threadgroup memory](async-copy.md) |
 | Command storage, private memory, firmware rings, recovery, and address translation | [Understanding command and private memory](command-memory.md) |
 | Trace inspection and metric definitions | [Profiling compute kernels](profiling.md), [GPU metric reference](gpu-metrics.md) |
+| NVIDIA GPUs and Android phones | [Counters on NVIDIA GPUs and Android phones](other-gpus.md) |
 | Timing conditions and comparison methods | [Controlling run conditions](telemetry.md), [Comparing kernel performance](autotuning.md) |
 | Version scope and primary documentation | [Compatibility and implementation scope](evidence.md), [Sources and version scope](sources.md) |
 

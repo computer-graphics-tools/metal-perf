@@ -29,13 +29,15 @@ impl PhysicalGpu {
 }
 
 impl Driver {
-    pub fn load() -> Result<Self, Error> {
+    /// Turns on `extensions` of the instance, which the driver must have.
+    pub fn load(extensions: &[&CStr]) -> Result<Self, Error> {
+        let names: Vec<_> = extensions.iter().map(|name| name.as_ptr()).collect();
         let application = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
         // SAFETY: Nothing else in this process unloads the driver, and the structures outlive the call.
         unsafe {
             let entry = Entry::load()?;
-            let instance =
-                entry.create_instance(&vk::InstanceCreateInfo::default().application_info(&application), None)?;
+            let info = vk::InstanceCreateInfo::default().application_info(&application).enabled_extension_names(&names);
+            let instance = entry.create_instance(&info, None)?;
             Ok(Self {
                 entry,
                 instance,

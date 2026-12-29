@@ -4,13 +4,12 @@
 mod compiler;
 mod error;
 mod machine_code;
-mod module;
 
-use std::{fs, path::PathBuf};
+use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::vulkan::shader::{compiler::Compiler, module::Module};
+use crate::vulkan::{Module, shader::compiler::Compiler};
 pub use crate::{
     constant::{ConstantId, ConstantSpec, ConstantValue, InvalidConstant},
     vulkan::shader::{
@@ -70,29 +69,17 @@ pub struct Spill {
 impl ShaderRequest {
     /// Compiles the kernel for the fastest GPU of this machine.
     pub fn analyze(&self) -> Result<ShaderReport, Error> {
-        let bytes = fs::read(&self.input).map_err(|source| Error::Read {
-            path: self.input.clone(),
-            source,
-        })?;
-        let mut module = Module::parse(&bytes)?;
-        let function = match (&self.function, module.kernels.as_slice()) {
-            (Some(name), kernels) if kernels.contains(name) => name.clone(),
-            (Some(name), _) => return Err(Error::MissingFunction(name.clone())),
-            (None, [kernel]) => kernel.clone(),
-            (None, kernels) => return Err(Error::AmbiguousFunction(kernels.to_vec())),
-        };
-        let constants = self.constants.iter().map(|spec| module.specialize(spec)).collect::<Result<Vec<_>, _>>()?;
-        let shared_memory_bytes = module.shared_memory_bytes();
+        let (module, function) = Module::load(self)?;
         let compiler = Compiler::new()?;
-        let (programs, machine_code) = compiler.compile(&module, &function, &constants, shared_memory_bytes)?;
+        let (programs, machine_code) = compiler.compile(&module, &function)?;
         Ok(ShaderReport {
             input: self.input.clone(),
             programs,
             machine_code,
             function,
-            device: compiler.device_name.clone(),
+            device: compiler.device.gpu.name.clone(),
             driver: compiler.driver_name.clone(),
-            shared_memory_bytes,
+            shared_memory_bytes: module.shared_memory_bytes(),
         })
     }
 }

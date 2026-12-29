@@ -1,9 +1,9 @@
 ---
 name: metal-gpu-perf
-description: Measure, explain and speed up Apple GPU (Metal) compute kernels with evidence instead of guesses. Covers the compute and memory roofline of the chip and of a kernel (`metal-perf roofline`), static shader analysis of registers, spills and code size (`metal-perf shader`), unprivileged AppleSMC + IOReport (`PMP0`, `GPU Stats`, `Energy Model`) thermal/bandwidth telemetry, gpucapture and batched gpudebug trace profiling with a causal diagnosis, DWARF line/inline attribution, AIR intrinsic call trees, and thermal-gated LOC-regularized interleaved A/B benchmarks via the `metal-perf` CLI (with `--json` support). Use whenever working on Metal shader/kernel performance, traces (`.gputrace`, `gpudebug`, `gpucapture`), GPU counters, occupancy cliffs, register spills, memory bandwidth, Neural Accelerator (MXU), or comparing GPU code changes on macOS.
+description: Measure, explain and speed up GPU compute kernels with evidence instead of guesses, using the `metal-perf` CLI. On Apple GPUs (Metal, macOS) covers compute and memory roofline, registers and spills, trace profiling with a causal diagnosis, hot source lines, AIR intrinsics, thermal/power/bandwidth telemetry without sudo, and thermal-gated A/B benchmarks. On NVIDIA GPUs (Windows, Linux) and Android phones (Adreno, PowerVR) covers the Vulkan roofline, SPIR-V registers and spills, hardware counters, clocks, power and temperatures, and the speed of a phone's neural accelerator (Snapdragon Hexagon, Google Tensor TPU). Use whenever working on Metal, Vulkan or SPIR-V kernel performance, traces (`.gputrace`, `gpudebug`, `gpucapture`), GPU counters (CUPTI, Perfetto, Adreno), occupancy cliffs, register spills, memory bandwidth, Neural Accelerators (MXU, tensor cores, Hexagon, TPU), or comparing GPU code changes.
 ---
 
-# Metal GPU performance
+# GPU performance
 
 GPU performance work fails in two predictable ways: optimizing bandwidth-saturated kernels that sit
 at a hardware ceiling, and accepting noisy timing wins or LOC bloat that cannot generalize. Avoid
@@ -19,10 +19,11 @@ both through a strict three-tier evidence loop in `metal-perf` (`--json` on ever
 
 ## Which instrument answers which question
 
+On a Mac. `roofline` also runs on Windows, Linux and Android.
+
 | Question | Command |
 | --- | --- |
 | How fast can this kernel possibly run here, and is arithmetic or memory the limit? | `metal-perf roofline [--flops N --dram-bytes N [--fp16] [--gpu-ms T]] [--json]` |
-| Does this SPIR-V kernel spill, and how many registers does it need (Windows, Linux)? | `metal-perf shader kernel.spv... [--const ID=TYPE:VALUE] [--json]`, several versions side by side |
 | Should a kernel copy data that it reads again into threadgroup memory on this chip? | `metal-perf roofline [--json]`: `staging`, below 1 the copy is faster |
 | What is the memory bandwidth ceiling per grid size? | `metal-perf bandwidth [--gib N] [--json]` |
 | Does an edit spill or use more registers? (No GPU run; occupancy tiers only on M1-generation GPUs) | `metal-perf shader <file.metal\|.metallib> --function fn [--threads-per-tg N] [--grid-tgs G] [--arch host\|applegpu_g17s] [--json]` |
@@ -39,9 +40,42 @@ both through a strict three-tier evidence loop in `metal-perf` (`--json` on ever
 | Does change B beat A under cool thermal gating, energy (`mJ`), & LOC regularization? | `metal-perf ab run --delta-loc <N> --lambda-pct 0.15 --variant a=... --variant b=... --metric regex --out dir [--json]` |
 | Does change B hold up on a hot sustained thermal plateau (steady-state `ms` & `mJ`)? | `metal-perf ab soak --soak-seconds 90 --rounds 6 --delta-loc <N> --variant a=... --variant b=... --metric regex --out dir [--json]` |
 
+## NVIDIA GPUs and Android phones
+
+Only `roofline` and the commands below exist there. `counters` differs by system: on a Mac it reads a directory written by
+`profile`, elsewhere it has the subcommands `list`, `run` and `kernel`. Run those on the PC or phone itself
+(`ssh <pc> metal-perf …`, `adb shell …`), because `--host` on a Mac does not accept them. There is no `ab`: alternate and
+repeat the runs yourself. Counts of work, such as instructions, repeat exactly; times and cache misses vary.
+
+| Question | Command |
+| --- | --- |
+| Does this SPIR-V kernel spill, and how many registers does it need? | `metal-perf shader kernel.spv... [--const ID=TYPE:VALUE] [--json]`, several versions side by side |
+| Which hardware counters does this GPU have? | `metal-perf counters list [text...] [--json]` |
+| What did the GPU do while a command ran? | `metal-perf counters run --counter NAME... [--interval-us 1000] [--json] -- <command>` |
+| What exactly does one SPIR-V kernel do (NVIDIA; all 3,609 counters if none is named)? | `metal-perf counters kernel K.spv --groups X Y Z [--counter NAME.sum...] [--push buffer] [--push u32:N] [--json]` |
+| Clocks, power and temperatures? | `metal-perf telemetry status [--sample-ms 1000] [--json]` |
+| How fast is a phone's neural accelerator (Snapdragon Hexagon, Google Tensor TPU), and what does calling it cost? | `metal-perf accelerator [--json]` |
+
+- **NVIDIA**: `counters run` and `counters kernel` need the CUDA toolkit (CUPTI) and an account that may read performance
+  counters; on Windows that is an administrator unless the NVIDIA Control Panel allows all users.
+- **Android**: build in a checkout of metal-perf, with the Android NDK, `cargo install cargo-ndk` and
+  `rustup target add aarch64-linux-android`. Then copy the program to the phone and run it there:
+
+  ```sh
+  cargo ndk -t arm64-v8a -P 35 build --release --locked
+  adb shell mkdir -p /data/local/tmp/metal-perf
+  adb push target/aarch64-linux-android/release/metal-perf /data/local/tmp/metal-perf/
+  adb shell /data/local/tmp/metal-perf/metal-perf telemetry status --json
+  ```
+
+  With several phones, name one with `adb -s <serial>`. Files such as `.spv` kernels must be pushed too. Keep the screen
+  on: with it off, a phone can drop to a third of its speed.
+
+Counter names and how to read them: [Counters on NVIDIA GPUs and Android phones](../../book/src/other-gpus.md).
+
 ## Three-tier optimization loop
 
-See `references/scientific-loop.md` for the full causal identifiability rules and prompt.
+The commands in this loop are for a Mac. See `references/scientific-loop.md` for the full causal identifiability rules and prompt.
 
 1. **Baseline roofline & trace**: Measure `metal-perf roofline --json` once per machine (`chip.read_gbs`,
    `chip.fp32_gflops`, `chip.fp16_gflops`, `chip.matrix[].gmacs`,

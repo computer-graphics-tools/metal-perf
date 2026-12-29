@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fs};
 
 use ash::vk;
 
 use crate::{
     constant::{ConstantId, ConstantSpec, ConstantValue},
-    vulkan::shader::Error,
+    shader::{Error, ShaderRequest},
 };
 
 const MAGIC: u32 = 0x0723_0203;
@@ -51,6 +51,8 @@ mod storage {
 pub struct Module {
     pub words: Vec<u32>,
     pub kernels: Vec<String>,
+    /// Ids and bytes of the specialization constants that were changed, for the pipeline.
+    pub specialized: Vec<(u32, Vec<u8>)>,
     names: BTreeMap<u32, String>,
     decorations: BTreeMap<(u32, u32), u32>,
     /// Opcode and operands of every type.
@@ -76,6 +78,25 @@ fn text(words: &[u32]) -> String {
 }
 
 impl Module {
+    /// Reads and specializes the module that `request` names. Also returns the name of the kernel.
+    pub fn load(request: &ShaderRequest) -> Result<(Self, String), Error> {
+        let bytes = fs::read(&request.input).map_err(|source| Error::Read {
+            path: request.input.clone(),
+            source,
+        })?;
+        let mut module = Self::parse(&bytes)?;
+        let function = match (&request.function, module.kernels.as_slice()) {
+            (Some(name), kernels) if kernels.contains(name) => name.clone(),
+            (Some(name), _) => return Err(Error::MissingFunction(name.clone())),
+            (None, [kernel]) => kernel.clone(),
+            (None, kernels) => return Err(Error::AmbiguousFunction(kernels.to_vec())),
+        };
+        for spec in &request.constants {
+            module.specialize(spec)?;
+        }
+        Ok((module, function))
+    }
+
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         let (chunks, rest) = bytes.as_chunks();
         let words: Vec<u32> = chunks.iter().map(|&word| u32::from_le_bytes(word)).collect();
@@ -123,11 +144,10 @@ impl Module {
         }
     }
 
-    /// Changes a specialization constant and returns its id and the bytes that Vulkan expects.
-    pub fn specialize(
+    fn specialize(
         &mut self,
         spec: &ConstantSpec,
-    ) -> Result<(u32, Vec<u8>), Error> {
+    ) -> Result<(), Error> {
         let mut specialized = self
             .decorations
             .iter()
@@ -147,14 +167,11 @@ impl Module {
         } else {
             operands[0]
         };
-        let (given, bytes, value) = match spec.value {
-            ConstantValue::Bool(value) => (1, u32::from(value).to_ne_bytes().to_vec(), u32::from(value)),
-            ConstantValue::U32(value) => (32, value.to_ne_bytes().to_vec(), value),
-            ConstantValue::I32(value) => (32, value.to_ne_bytes().to_vec(), value.cast_unsigned()),
-            ConstantValue::F32(value) => (32, value.to_ne_bytes().to_vec(), value.to_bits()),
-            ConstantValue::U16(value) => (16, value.to_ne_bytes().to_vec(), u32::from(value)),
-            ConstantValue::I16(value) => (16, value.to_ne_bytes().to_vec(), u32::from(value.cast_unsigned())),
-            ConstantValue::U8(value) => (8, value.to_ne_bytes().to_vec(), u32::from(value)),
+        let bytes = spec.value.to_bytes();
+        let given = if matches!(spec.value, ConstantValue::Bool(_)) {
+            1
+        } else {
+            8 * bytes.len() as u32
         };
         if given != bits {
             return Err(Error::ConstantType {
@@ -162,8 +179,11 @@ impl Module {
                 bits,
             });
         }
-        constant.1 = value;
-        Ok((id, bytes))
+        let mut word = [0; size_of::<u32>()];
+        word[..bytes.len()].copy_from_slice(&bytes);
+        constant.1 = u32::from_ne_bytes(word);
+        self.specialized.push((id, bytes));
+        Ok(())
     }
 
     /// Bytes of shared memory that the kernels declare, `None` if a size depends on a calculation.
@@ -234,17 +254,18 @@ impl Module {
 
 #[cfg(test)]
 mod tests {
-    use crate::vulkan::shader::{Error, module::Module};
+    use crate::vulkan::{module::Module, shader::Error};
 
     fn int8_products() -> Module {
-        Module::parse(include_bytes!("../../roofline/vulkan/kernels/matrix_int8.spv")).unwrap()
+        Module::parse(include_bytes!("../roofline/vulkan/kernels/matrix_int8.spv")).unwrap()
     }
 
     #[test]
     fn specializes_constants_of_the_right_type() {
         let mut module = int8_products();
         assert_eq!(module.kernels, ["main"]);
-        assert_eq!(module.specialize(&"1=u32:16".parse().unwrap()).unwrap(), (1, 16u32.to_ne_bytes().to_vec()));
+        module.specialize(&"1=u32:16".parse().unwrap()).unwrap();
+        assert_eq!(module.specialized, [(1, 16u32.to_ne_bytes().to_vec())]);
         assert!(matches!(
             module.specialize(&"1=u16:16".parse().unwrap()),
             Err(Error::ConstantType {
@@ -257,7 +278,7 @@ mod tests {
 
     #[test]
     fn rejects_data_that_is_no_module() {
-        let kernel = include_bytes!("../../roofline/vulkan/kernels/read.spv");
+        let kernel = include_bytes!("../roofline/vulkan/kernels/read.spv");
         assert!(matches!(Module::parse(&kernel[..24]), Err(Error::NotSpirv)));
         assert!(matches!(Module::parse(b"\x7fELF"), Err(Error::NotSpirv)));
     }

@@ -54,6 +54,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+          targets: aarch64-linux-android
 
       - name: Cache cargo outputs
         uses: Swatinem/rust-cache@v2
@@ -63,6 +64,10 @@ jobs:
 
       - name: Clippy without the command line
         run: cargo clippy --lib --no-default-features --locked -- -D warnings
+
+      - name: Clippy for Android
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo clippy --target aarch64-linux-android --locked -- -D warnings
 
       - name: Test
         run: cargo test --locked

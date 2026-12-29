@@ -16,13 +16,30 @@ Get correctness first: dispatch geometry, participation, and synchronization are
 | --- | --- | --- |
 | Thread | Private values and control flow | Long-lived values and dynamically indexed private arrays can increase register use or private-memory traffic |
 | SIMD group | Lane exchange, collectives, and SIMD-group matrices | Read `pipeline.threadExecutionWidth`; it's 32 on the tested M5 Max. A branch can deactivate some lanes |
-| Threadgroup | Threadgroup memory and group barriers; runs on one GPU core | Choose a tile with enough reuse to justify staging and synchronization |
+| Threadgroup | Threadgroup memory and group barriers; runs on one GPU core, which can hold several threadgroups | Choose a tile with enough reuse to justify staging and synchronization |
 | Dispatch | Independent threadgroups that access device memory | Don't rely on group order or on groups being resident at the same time |
 | Command stream | Dependent dispatches, resource lifetime, and queue synchronization | Encode the dependencies explicitly in Metal 4 |
 
 An *active mask* identifies the lanes that run an instruction. The result of a collective, such as a sum across the SIMD group, can depend on this mask as well as on the lane values.
 
-*Occupancy* is the number of resident SIMD groups relative to the capacity that the profiler reports. It isn't the fraction of active lanes, and it isn't useful arithmetic throughput.
+*Occupancy* is the number of resident SIMD groups relative to the capacity that the profiler reports. It isn't the fraction of active lanes, and it isn't useful arithmetic throughput. As a rule of thumb, Apple calls 1,000 to 2,000 threads in each core, about 32 to 64 SIMD groups, a very good occupancy. See [Scale compute workloads across Apple GPUs](https://developer.apple.com/videos/play/wwdc2022/10159/).
+
+### Translate CUDA terms
+
+If you know CUDA, most terms have a close match. The following table shows the pairs:
+
+| Metal | CUDA | Difference to remember |
+| --- | --- | --- |
+| GPU core, or shader core | Streaming multiprocessor (SM) | The size and the number of units differ |
+| Threadgroup | Thread block | |
+| SIMD group | Warp | Both have 32 threads on current GPUs |
+| Threadgroup memory | Shared memory | Up to 32 KB in each threadgroup on Apple GPUs |
+| `threadgroup_barrier` | `__syncthreads()` | Both wait only for the threads of one group |
+| Neural Accelerator | Tensor core | M5 and later |
+| Command queue with a serial compute encoder | Stream | Metal can also run the dispatches of one encoder concurrently |
+| AIR | PTX | Both are compiled again for the exact GPU |
+
+CUDA can also synchronize a whole grid inside a kernel, if you launch it as a [cooperative kernel](https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/cooperative-groups.html). Metal has no such barrier, so split the work into two dispatches.
 
 ## Check pipeline and dispatch limits
 
