@@ -15,28 +15,41 @@ layout(constant_id = 2) const uint COLUMNS = 16;
 layout(constant_id = 3) const uint DEPTH = 32;
 layout(buffer_reference, std430) buffer Data { uvec4 values[]; };
 layout(push_constant, std430) uniform Push { Data source; Data result; uint rounds; uint one; };
-// The right factors add up to zero, so that a round adds nothing and the sums stay small and exact in every type.
-const float LEFT_FACTORS[4] = { 1, 1, 1, -1 };
-const float RIGHT_FACTORS[4] = { 1, -2, -3, 4 };
+#define LEFT coopmat<INPUT, gl_ScopeSubgroup, ROWS, DEPTH, gl_MatrixUseA>
+#define RIGHT coopmat<INPUT, gl_ScopeSubgroup, DEPTH, COLUMNS, gl_MatrixUseB>
+#define SUMS coopmat<SUM, gl_ScopeSubgroup, ROWS, COLUMNS, gl_MatrixUseAccumulator>
+// Qualcomm's compiler crashes on arrays of matrices and on factors that are made from one value.
+#define LOAD(MATRIX, NAME, COLUMN_COUNT, VALUE) \
+    MATRIX NAME; \
+    stage(VALUE); \
+    coopMatLoad(NAME, staged, 0, COLUMN_COUNT, gl_CooperativeMatrixLayoutRowMajor)
+#define ADD(LEFT_FACTOR, RIGHT_FACTOR) sums = coopMatMulAdd(LEFT_FACTOR, RIGHT_FACTOR, sums)
+#define ADD_ROW(LEFT_FACTOR) ADD(LEFT_FACTOR, e), ADD(LEFT_FACTOR, f), ADD(LEFT_FACTOR, g), ADD(LEFT_FACTOR, h)
 
-// A round multiplies 16 different pairs, since a compiler may compute equal products once.
-// Reports if the sums do not end where they began, or if a last product of ones adds something else than its depth.
+shared INPUT staged[(ROWS + COLUMNS) * DEPTH];
+
+void stage(int value) {
+    barrier();
+    for (uint i = gl_LocalInvocationIndex; i < staged.length(); i += gl_WorkGroupSize.x)
+        staged[i] = INPUT(value * int(one));
+    barrier();
+}
+
+// A round multiplies 16 different pairs, since a compiler may compute equal products once. The right factors add up to
+// zero, so that a round adds nothing and the sums stay small and exact in every type.
+// Reports if the sums do not end where they began, plus one last product.
 void main() {
-    uint lane = gl_LocalInvocationIndex;
-    coopmat<INPUT, gl_ScopeSubgroup, ROWS, DEPTH, gl_MatrixUseA> left[4];
-    coopmat<INPUT, gl_ScopeSubgroup, DEPTH, COLUMNS, gl_MatrixUseB> right[4];
-    for (uint i = 0; i < 4; ++i) {
-        for (uint e = 0; e < left[i].length(); ++e) left[i][e] = INPUT(LEFT_FACTORS[i] * float((lane + e + i) % 3 + one));
-        for (uint e = 0; e < right[i].length(); ++e) right[i][e] = INPUT(RIGHT_FACTORS[i] * float((lane + e) % 2 + one));
-    }
-    coopmat<SUM, gl_ScopeSubgroup, ROWS, COLUMNS, gl_MatrixUseAccumulator> sums =
-        coopmat<SUM, gl_ScopeSubgroup, ROWS, COLUMNS, gl_MatrixUseAccumulator>(SUM(one));
-    for (uint round = 0; round < rounds; ++round)
-        [[unroll]] for (uint i = 0; i < 4; ++i)
-            [[unroll]] for (uint j = 0; j < 4; ++j) sums = coopMatMulAdd(left[i], right[j], sums);
-    left[0] = coopmat<INPUT, gl_ScopeSubgroup, ROWS, DEPTH, gl_MatrixUseA>(INPUT(one));
-    right[0] = coopmat<INPUT, gl_ScopeSubgroup, DEPTH, COLUMNS, gl_MatrixUseB>(INPUT(one));
-    sums = coopMatMulAdd(left[0], right[0], sums);
-    for (uint e = 0; e < sums.length(); ++e)
-        if (sums[e] != SUM(one + DEPTH)) result.values[0] = uvec4(one);
+    LOAD(LEFT, a, DEPTH, 1);
+    LOAD(LEFT, b, DEPTH, 2);
+    LOAD(LEFT, c, DEPTH, 3);
+    LOAD(LEFT, d, DEPTH, -1);
+    LOAD(RIGHT, e, COLUMNS, 1);
+    LOAD(RIGHT, f, COLUMNS, -2);
+    LOAD(RIGHT, g, COLUMNS, -3);
+    LOAD(RIGHT, h, COLUMNS, 4);
+    SUMS sums = SUMS(SUM(0));
+    for (uint round = 0; round < rounds; ++round) ADD_ROW(a), ADD_ROW(b), ADD_ROW(c), ADD_ROW(d);
+    ADD(a, e);
+    for (uint i = 0; i < sums.length(); ++i)
+        if (sums[i] != SUM(DEPTH)) result.values[0] = uvec4(one);
 }
